@@ -41,12 +41,13 @@ import { memberNameColorClass } from "@/lib/memberColors";
 import {
   choreCostLabel,
   choreModeLabel,
+  choreModeShortLabel,
   choreStatusLabel,
   formatShortIndoDate,
   getLocalDateStr,
   isIntervalTaskDue,
 } from "@/lib/rotation";
-import { buildWhatsAppDeepLink, formatDailyBriefingWhatsApp } from "@/lib/share";
+import { buildWhatsAppDeepLink, formatDailyBriefingWhatsApp, formatTaskReminderWhatsApp } from "@/lib/share";
 import type { AppState, ProofMeta, VerifyReceiptResult } from "@/lib/types";
 
 interface SpeechRecognitionAlternativeLike {
@@ -95,6 +96,7 @@ export default function ChatPanel({
   activeMemberId,
   memberRole = "member",
   demoOffsetDays = 0,
+  focusClockSignal = 0,
   now,
   thinking,
   readOnly = false,
@@ -106,6 +108,7 @@ export default function ChatPanel({
   activeMemberId: string | null;
   memberRole?: "admin" | "member";
   demoOffsetDays?: number;
+  focusClockSignal?: number;
   now: number;
   thinking: boolean;
   readOnly?: boolean;
@@ -129,6 +132,7 @@ export default function ChatPanel({
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [listening, setListening] = useState(false);
+  const [clockHighlight, setClockHighlight] = useState(false);
   const [lightbox, setLightbox] = useState<{
     src: string;
     title: string;
@@ -144,7 +148,21 @@ export default function ChatPanel({
   const fileRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const recRef = useRef<SpeechRecognitionInstance | null>(null);
+  const demoClockBarRef = useRef<HTMLDivElement>(null);
+  const demoClockFirstBtnRef = useRef<HTMLButtonElement>(null);
   const lastSeenIdRef = useRef<string | null>(state.chatMessages[state.chatMessages.length - 1]?.id ?? null);
+
+  useEffect(() => {
+    if (focusClockSignal <= 0) return;
+    demoClockBarRef.current?.scrollIntoView({ behavior: a11y.reduceMotion ? "auto" : "smooth", block: "nearest" });
+    demoClockFirstBtnRef.current?.focus({ preventScroll: true });
+    const startId = window.setTimeout(() => setClockHighlight(true), 0);
+    const stopId = window.setTimeout(() => setClockHighlight(false), 1800);
+    return () => {
+      window.clearTimeout(startId);
+      window.clearTimeout(stopId);
+    };
+  }, [focusClockSignal, a11y.reduceMotion]);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -279,9 +297,19 @@ export default function ChatPanel({
   const appOrigin = typeof window !== "undefined" ? window.location.origin : "";
   const sitrepWaHref = buildWhatsAppDeepLink(formatDailyBriefingWhatsApp(state, now, appOrigin));
 
+  const sitrepKey = `${activeMemberId ?? "anon"}-${todayStr}`;
+  const roommatesSummaryText = sitrep.roommateTurns
+    .map(
+      (grp) =>
+        `${grp.member.name}: ${grp.tasks
+          .map((t) => `${t.chore.name} (${t.statusText})`)
+          .join(", ")}`,
+    )
+    .join(". ");
+
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-transparent">
-      {/* Unified Shared Chat Stream with Personalized Live Opening Sitrep Card at the top */}
+      {/* Unified Shared Chat Stream with Ephemeral Two-Salvo Live Opening Sitrep at the top */}
       <div
         ref={scrollRef}
         aria-live="polite"
@@ -289,8 +317,8 @@ export default function ChatPanel({
         className="fade-y min-h-0 flex-1 overflow-y-auto overflow-x-hidden bg-transparent px-4 py-6 sm:px-6"
       >
         <div className="mx-auto flex w-full max-w-[680px] flex-col gap-5 pb-4">
-          {/* Personalized Opening AI Sitrep card (always reactive to current viewer) */}
-          <article className="animate-rise flex items-start gap-3">
+          {/* SALVO 1: Personalized viewer turns & actions (ephemeral, keyed by activeMemberId + demo date) */}
+          <article key={`sitrep-personal-${sitrepKey}`} className="animate-rise flex items-start gap-3">
             <div className="mt-1 shrink-0" aria-hidden="true">
               <Logo size={32} />
             </div>
@@ -408,6 +436,123 @@ export default function ChatPanel({
               </div>
             </div>
           </article>
+
+          {/* SALVO 2: Other roommates' assignments today (ephemeral, skipped cleanly if nobody else has anything today) */}
+          {sitrep.roommateTurns.length > 0 && (
+            <article key={`sitrep-roommates-${sitrepKey}`} className="animate-rise flex items-start gap-3">
+              <div className="mt-1 shrink-0" aria-hidden="true">
+                <Logo size={32} />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="card rounded-2xl p-4 sm:p-5">
+                  <h3 className="text-[14px] font-semibold text-fg">
+                    {tr(lang, "Giliran teman sekamar hari ini", "Roommates' turns today")}
+                  </h3>
+
+                  <div className="mt-3 flex flex-col gap-3.5 border-t border-line pt-3">
+                    {sitrep.roommateTurns.map(({ member, tasks }) => {
+                      const memberCls = memberNameColorClass(state.members, member.id, "text-fg");
+                      return (
+                        <div key={member.id} className="flex flex-col gap-1.5">
+                          <p className={`text-[13px] font-semibold ${memberCls}`}>{member.name}</p>
+                          <ul className="divide-y divide-[var(--line)] rounded-xl border border-line bg-surface2/55 px-3">
+                            {tasks.map((t) => {
+                              const hasCost = (t.chore.cost ?? 0) > 0;
+                              const waMsg = formatTaskReminderWhatsApp({
+                                roomName: state.room.name || "Sekamar",
+                                assigneeName: member.name,
+                                taskTitle: t.chore.name,
+                                amount: t.chore.cost ?? 0,
+                                dueStatus: t.waDueStatus,
+                                origin: appOrigin,
+                              });
+                              const waHref = buildWhatsAppDeepLink(waMsg);
+                              return (
+                                <li
+                                  key={t.chore.id}
+                                  className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-[12.5px] first:pt-2.5 last:pb-2.5"
+                                >
+                                  <div className="min-w-0 flex-1 basis-48">
+                                    <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-prose">
+                                      <span className="font-medium text-fg">{t.chore.name}</span>
+                                      <span className="text-subtle">·</span>
+                                      <span className="text-muted">{choreModeShortLabel(t.chore.mode)}</span>
+                                      <span className="text-subtle">·</span>
+                                      {t.isIntervalDue ? (
+                                        <span className="rounded px-1.5 py-px text-[11.5px] font-semibold text-amber-800 bg-amber-500/15 dark:text-amber-300 dark:bg-amber-500/18">
+                                          {t.statusText}
+                                        </span>
+                                      ) : (
+                                        <span className="font-medium text-sky-700 dark:text-sky-300">
+                                          {t.statusText}
+                                        </span>
+                                      )}
+                                      {hasCost && (
+                                        <>
+                                          <span className="text-subtle">·</span>
+                                          <span className="rp font-semibold text-accent">
+                                            {choreCostLabel(t.chore)}
+                                          </span>
+                                        </>
+                                      )}
+                                    </p>
+                                  </div>
+                                  <a
+                                    href={waHref}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    title={tr(
+                                      lang,
+                                      `Kirim pengingat ${t.chore.name} ke ${member.name} via WhatsApp`,
+                                      `Send ${t.chore.name} reminder to ${member.name} via WhatsApp`,
+                                    )}
+                                    aria-label={`Ingatkan WA ${member.name} untuk ${t.chore.name}`}
+                                    className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-emerald-600/30 bg-emerald-50 px-2.5 text-[11.5px] font-medium text-emerald-700 transition-colors hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-400 dark:hover:bg-emerald-500/20"
+                                  >
+                                    <MessageCircle size={11} />
+                                    <span>{tr(lang, "Ingatkan WA", "Remind WA")}</span>
+                                  </a>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="mt-1.5 flex items-center gap-0.5 pl-1">
+                  {ttsSupported && roommatesSummaryText && (
+                    <button
+                      type="button"
+                      className={`rounded-full p-1.5 transition-colors hover:bg-surface2 ${
+                        speakingId === "__sitrep_roommates__" ? "text-accent" : "text-subtle hover:text-fg"
+                      }`}
+                      onClick={() => toggleSpeak("__sitrep_roommates__", roommatesSummaryText)}
+                      aria-label={speakingId === "__sitrep_roommates__" ? "Hentikan suara" : "Bacakan giliran teman"}
+                      title={speakingId === "__sitrep_roommates__" ? "Hentikan suara" : "Bacakan"}
+                    >
+                      {speakingId === "__sitrep_roommates__" ? <VolumeX size={14} /> : <Volume2 size={14} />}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="rounded-full p-1.5 text-subtle transition-colors hover:bg-surface2 hover:text-fg"
+                    onClick={() => void copyReply("__sitrep_roommates__", roommatesSummaryText)}
+                    aria-label={copiedId === "__sitrep_roommates__" ? "Tersalin" : "Salin giliran teman"}
+                    title={copiedId === "__sitrep_roommates__" ? "Tersalin" : "Salin"}
+                  >
+                    {copiedId === "__sitrep_roommates__" ? (
+                      <Check size={14} className="text-ok" />
+                    ) : (
+                      <Copy size={14} />
+                    )}
+                  </button>
+                </div>
+              </div>
+            </article>
+          )}
 
           {/* Shared Synced Room Chat Messages */}
           {state.chatMessages.map((m) => {
@@ -642,7 +787,11 @@ export default function ChatPanel({
 
           {!readOnly && memberRole === "admin" && (
             <div
-              className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-surface px-3 py-1.5 text-xs shadow-xs"
+              id="demo-clock-bar"
+              ref={demoClockBarRef}
+              className={`mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-surface px-3 py-1.5 text-xs shadow-xs transition-all ${
+                clockHighlight ? "border-amber-500 ring-2 ring-amber-500/40" : "border-line"
+              }`}
               aria-label={tr(lang, "Kontrol Waktu Demo", "Demo Time Controls")}
             >
               <div className="flex min-w-0 items-center gap-1.5">
@@ -659,9 +808,10 @@ export default function ChatPanel({
               </div>
 
               <div className="flex flex-wrap items-center gap-1">
-                {([-7, -1, 1, 7] as const).map((delta) => (
+                {([-7, -1, 1, 7] as const).map((delta, idx) => (
                   <button
                     key={delta}
+                    ref={idx === 0 ? demoClockFirstBtnRef : undefined}
                     type="button"
                     onClick={() => setOffsetDays(getOffsetDays() + delta)}
                     className="btn btn-secondary btn-sm rp h-6 rounded-lg px-2 text-[11px]"
@@ -670,16 +820,16 @@ export default function ChatPanel({
                     {delta > 0 ? `+${delta}` : delta}
                   </button>
                 ))}
-                {demoOffsetDays !== 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setOffsetDays(0)}
-                    className="btn btn-ghost btn-sm h-6 rounded-lg px-2 text-[11px] font-medium text-accent hover:bg-accent-soft"
-                  >
-                    <RotateCcw size={11} />
-                    {tr(lang, "Hari Ini", "Today")}
-                  </button>
-                )}
+                <span className="px-0.5 text-[11px] text-subtle">{tr(lang, "hari", "days")}</span>
+                <button
+                  type="button"
+                  disabled={demoOffsetDays === 0}
+                  onClick={() => setOffsetDays(0)}
+                  className="btn btn-ghost btn-sm h-6 rounded-lg px-2 text-[11px] font-medium text-accent hover:bg-accent-soft disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <RotateCcw size={11} />
+                  {tr(lang, "Hari Ini", "Today")}
+                </button>
               </div>
             </div>
           )}

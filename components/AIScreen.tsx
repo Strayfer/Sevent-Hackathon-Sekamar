@@ -8,6 +8,7 @@ import {
   CalendarDays,
   ChevronRight,
   ChevronsUpDown,
+  Clock,
   Eraser,
   Globe,
   History,
@@ -715,6 +716,7 @@ export default function AIScreen({
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [thinking, setThinking] = useState(false);
+  const [focusClockSignal, setFocusClockSignal] = useState(0);
   const [modal, setModal] = useState<"sejarah" | "calendar" | "chores" | "patungan" | "manual" | "analytics" | null>(
     null,
   );
@@ -1433,10 +1435,10 @@ export default function AIScreen({
 
       {/* Main Canvas (transparent so ambient Dark/Light mesh glows behind the chat) */}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-transparent">
-        {/* Responsive top bar: on mobile (< lg) shows menu button + room name + live Tersinkron dot; on desktop visible when sidebar collapsed or demo time-travel is active */}
+        {/* Responsive top bar: visible on mobile (< lg), when desktop sidebar is collapsed, or for Admins (clock button & demo lens badge) */}
         <header
           className={`flex h-[52px] shrink-0 items-center justify-between gap-2 bg-transparent px-3.5 sm:px-5 ${
-            sidebarOpen && demoOffsetDays === 0 ? "lg:hidden" : ""
+            sidebarOpen && !isAdmin && demoOffsetDays === 0 ? "lg:hidden" : ""
           }`}
         >
           <div className="flex min-w-0 items-center gap-2.5">
@@ -1471,16 +1473,32 @@ export default function AIScreen({
             </div>
           </div>
 
-          {demoOffsetDays !== 0 && (
-            <span
-              role="status"
-              className="rp ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-full border border-amber-500/35 bg-warn-soft px-3 py-1 text-[11.5px] font-semibold text-warn"
-            >
-              <CalendarClock size={13} />
-              {lang === "en"
-                ? `Demo Mode · ${demoOffsetDays > 0 ? `+${demoOffsetDays}` : demoOffsetDays}d`
-                : `Mode Demo · ${demoOffsetDays > 0 ? `+${demoOffsetDays}` : demoOffsetDays} hari`}
-            </span>
+          {isAdmin && (
+            <div className="ml-auto flex shrink-0 items-center gap-2">
+              {demoOffsetDays !== 0 && (
+                <span
+                  role="status"
+                  className="rp inline-flex shrink-0 items-center gap-1.5 rounded-full border border-amber-500/35 bg-warn-soft px-3 py-1 text-[11.5px] font-semibold text-warn"
+                >
+                  <CalendarClock size={13} />
+                  {lang === "en"
+                    ? `Demo Mode · ${demoOffsetDays > 0 ? `+${demoOffsetDays}` : demoOffsetDays}d`
+                    : `Mode Demo · ${demoOffsetDays > 0 ? `+${demoOffsetDays}` : demoOffsetDays} hari`}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => setFocusClockSignal((n) => n + 1)}
+                aria-label={tr(lang, "Buka Kontrol Waktu Demo", "Focus Demo Time Controls")}
+                title={tr(lang, "Kontrol Waktu Demo (Geser hari)", "Demo Time Controls (Shift days)")}
+                className={`icon-badge h-8 gap-1.5 px-2.5 text-[11.5px] font-medium transition-colors hover:bg-surface2 ${
+                  demoOffsetDays !== 0 ? "text-warn" : "text-muted hover:text-fg"
+                }`}
+              >
+                <Clock size={14} />
+                <span className="hidden sm:inline">{tr(lang, "Waktu Demo", "Demo Time")}</span>
+              </button>
+            </div>
           )}
         </header>
 
@@ -1512,6 +1530,7 @@ export default function AIScreen({
           activeMemberId={activeMemberId}
           memberRole={memberRole}
           demoOffsetDays={demoOffsetDays}
+          focusClockSignal={focusClockSignal}
           now={now}
           thinking={thinking}
           readOnly={isReadOnlyDemo}

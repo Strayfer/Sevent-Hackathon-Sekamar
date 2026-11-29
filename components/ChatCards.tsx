@@ -110,7 +110,7 @@ export function BudgetChartCard({
           label: member?.name ?? "Penghuni",
           amount,
           pct: Math.round((amount / total) * 100),
-          hex: memberChartHex(member, idx),
+          hex: memberChartHex(member, idx, state.members),
           textCls: memberNameColorClass(state.members, memberId, ""),
         };
       })

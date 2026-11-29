@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { getMemberColorOption } from "@/lib/memberColors";
+import { getMemberColorOption, resolveMemberColorsMap } from "@/lib/memberColors";
 import type { Member } from "@/lib/types";
 
 export function plainTextFromMarkdown(text: string): string {
@@ -77,13 +77,18 @@ function buildMemberColorLookup(members?: Member[]): {
   const coloredNames: string[] = [];
 
   if (members && members.length > 0) {
+    const resolved = resolveMemberColorsMap(members);
     const sorted = [...members]
-      .filter((m) => m.name.trim().length >= 2 && m.color)
+      .filter((m) => m.name.trim().length >= 2)
       .sort((a, b) => b.name.trim().length - a.name.trim().length);
     for (const m of sorted) {
-      const opt = getMemberColorOption(m.color);
-      if (!opt) continue;
       const clean = m.name.trim();
+      // Never let a roommate name hijack semantic badges like "kamu" or "hari ini"
+      if (PERSONAL_TURN_RE.test(clean) || IMMINENT_DAY_RE.test(clean) || URGENT_RE.test(clean)) {
+        continue;
+      }
+      const opt = getMemberColorOption(resolved.get(m.id));
+      if (!opt) continue;
       map.set(clean.toLowerCase(), opt.textCls);
       coloredNames.push(`\\b${escapeRegExp(clean)}\\b`);
     }

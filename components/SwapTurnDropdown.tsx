@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { swapChore } from "@/lib/actions";
 import { getEffectiveNow } from "@/lib/clock";
-import { getMemberColorOption } from "@/lib/memberColors";
+import { getResolvedMemberColorOption } from "@/lib/memberColors";
 import { getEffectiveAssignee } from "@/lib/rotation";
 import { updateState } from "@/lib/storage";
 import type { AppState, Chore } from "@/lib/types";
@@ -104,7 +104,7 @@ export default function SwapTurnDropdown({
           <p className="px-2 pb-1 pt-0.5 text-[11px] font-medium text-subtle">Tukar ke:</p>
           <ul className="flex max-h-48 flex-col gap-0.5 overflow-y-auto">
             {others.map((m) => {
-              const colorOpt = getMemberColorOption(m.color);
+              const colorOpt = getResolvedMemberColorOption(state.members, m.id);
               return (
                 <li key={m.id}>
                   <button

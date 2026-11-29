@@ -65,13 +65,27 @@ function timeGreeting(now: Date, lang: "id" | "en" = "id"): string {
   return "Selamat malam";
 }
 
+export interface RoommateTaskTurn {
+  chore: Chore;
+  statusText: string;
+  waDueStatus: string;
+  isIntervalDue: boolean;
+}
+
+export interface RoommateTurnGroup {
+  member: Member;
+  tasks: RoommateTaskTurn[];
+}
+
 export interface SitrepData {
   greetingText: string;
   myTasks: Chore[];
+  roommateTurns: RoommateTurnGroup[];
 }
 
 /**
  * Live, state-derived Sitrep personalized to the current viewer in Sekamar's clean, leaning-professional tone.
+ * Splits assignments into Salvo 1 (`myTasks`) and Salvo 2 (`roommateTurns`) ephemerally per viewer.
  */
 export function buildLiveSitrep(
   s: AppState,
@@ -88,6 +102,7 @@ export function buildLiveSitrep(
           ? `${greet}. Add roommates in **Room Settings** first so turns can be assigned.`
           : `${greet}. Tambahkan penghuni di **Pengaturan Kamar** terlebih dahulu agar pembagian giliran dapat dimulai.`,
       myTasks: [],
+      roommateTurns: [],
     };
   }
 
@@ -103,6 +118,7 @@ export function buildLiveSitrep(
       return {
         greetingText: `${greet}, **${me.name}**. This room has **no tasks configured yet**.${adminHint}`,
         myTasks: [],
+        roommateTurns: [],
       };
     }
     const adminHint = isAdmin
@@ -111,6 +127,7 @@ export function buildLiveSitrep(
     return {
       greetingText: `${greet}, **${me.name}**. Kamar ini **belum ada tugas yang diatur**.${adminHint}`,
       myTasks: [],
+      roommateTurns: [],
     };
   }
 
@@ -118,17 +135,58 @@ export function buildLiveSitrep(
   const myDueIntervals: Chore[] = [];
   const myUpcomingIntervals: Chore[] = [];
   const myEvents: Chore[] = [];
+  const otherTasksByMemberId = new Map<string, RoommateTaskTurn[]>();
 
   for (const c of s.chores) {
     const eff = getEffectiveAssignee(c, s.members, now);
-    if (eff !== me.id) continue;
+    if (!eff) continue;
+    if (eff === me.id) {
+      if (c.mode === "shift") {
+        myShifts.push(c);
+      } else if (c.mode === "interval") {
+        if (isIntervalTaskDue(c, todayStr)) myDueIntervals.push(c);
+        else myUpcomingIntervals.push(c);
+      } else {
+        myEvents.push(c);
+      }
+      continue;
+    }
+
+    // Effective today's assignments for OTHER roommates (Salvo 2)
     if (c.mode === "shift") {
-      myShifts.push(c);
+      const info = getShiftInfo(c, s.members, now);
+      const statusText =
+        lang === "en"
+          ? info.daysRemaining === 1
+            ? "last day"
+            : `${info.daysRemaining} days left`
+          : info.daysRemaining === 1
+            ? "sisa 1 hari"
+            : `sisa ${info.daysRemaining} hari`;
+      const waDueStatus = info.daysRemaining === 1 ? "hari terakhir" : `sisa ${info.daysRemaining} hari`;
+      const list = otherTasksByMemberId.get(eff) ?? [];
+      list.push({ chore: c, statusText, waDueStatus, isIntervalDue: false });
+      otherTasksByMemberId.set(eff, list);
     } else if (c.mode === "interval") {
-      if (isIntervalTaskDue(c, todayStr)) myDueIntervals.push(c);
-      else myUpcomingIntervals.push(c);
+      if (!isIntervalTaskDue(c, todayStr)) continue;
+      const statusText = lang === "en" ? "Today" : "Hari ini";
+      const list = otherTasksByMemberId.get(eff) ?? [];
+      list.push({ chore: c, statusText, waDueStatus: "jadwal hari ini", isIntervalDue: true });
+      otherTasksByMemberId.set(eff, list);
     } else {
-      myEvents.push(c);
+      const statusText = lang === "en" ? "Today" : "Hari ini";
+      const list = otherTasksByMemberId.get(eff) ?? [];
+      list.push({ chore: c, statusText, waDueStatus: "giliran beli aktif", isIntervalDue: false });
+      otherTasksByMemberId.set(eff, list);
+    }
+  }
+
+  const roommateTurns: RoommateTurnGroup[] = [];
+  for (const member of s.members) {
+    if (member.id === me.id) continue;
+    const tasks = otherTasksByMemberId.get(member.id);
+    if (tasks && tasks.length > 0) {
+      roommateTurns.push({ member, tasks });
     }
   }
 
@@ -235,7 +293,7 @@ export function buildLiveSitrep(
     }
   }
 
-  return { greetingText: sentences.join(" "), myTasks };
+  return { greetingText: sentences.join(" "), myTasks, roommateTurns };
 }
 
 /** Clears shared room chat thread cleanly (Admin-only in UI). */

@@ -624,7 +624,7 @@ export function computeWorkloadAnalytics(
       memberId: m.id,
       memberName: m.name,
       away: m.away,
-      hex: memberChartHex(m, idx),
+      hex: memberChartHex(m, idx, state.members),
       nameColorCls: memberNameColorClass(state.members, m.id, ""),
       assigned,
       completed,

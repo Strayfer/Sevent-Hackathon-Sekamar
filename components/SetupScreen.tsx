@@ -55,7 +55,7 @@ import { getEffectiveNow, getOffsetDays, getServerOffsetDays, subscribeClock } f
 import { formatRp, parseRupiahInput, uid } from "@/lib/format";
 import { tr, useLang } from "@/lib/i18n";
 import { compressImage } from "@/lib/image";
-import { MEMBER_COLOR_OPTIONS, getMemberColorOption, memberNameColorClass } from "@/lib/memberColors";
+import { MEMBER_COLOR_OPTIONS, memberNameColorClass } from "@/lib/memberColors";
 import { deleteRoom, removeRoomMemberRpc, transferRoomAdminRpc } from "@/lib/roomSync";
 import {
   INTERVAL_PRESETS,
@@ -897,13 +897,13 @@ export default function SetupScreen({
                   <div className="divide-y divide-[var(--line)]">
                     {members.map((m, i) => {
                       const memberIsAdmin = m.id === state.adminMemberId;
-                      const memberColorOpt = getMemberColorOption(m.color);
+                      const memberNameCls = memberNameColorClass(members, m.id, "text-fg");
                       return (
                         <div key={m.id} className="py-4">
                           <div className="flex flex-wrap items-center gap-3">
                             <Avatar name={m.name} index={i} size={32} />
                             <div className="min-w-0 flex-1 basis-36">
-                              <p className={`truncate text-sm font-semibold ${memberColorOpt ? memberColorOpt.textCls : "text-fg"}`}>
+                              <p className={`truncate text-sm font-semibold ${memberNameCls}`}>
                                 {m.name}
                               </p>
                               <p className="text-[11px] text-subtle">
