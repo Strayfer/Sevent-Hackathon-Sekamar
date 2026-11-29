@@ -2,7 +2,7 @@
 
 **Sekamar** is an AI-powered shared-living coordinator for dormitories (*asrama*), boarding houses (*kost*), shared houses (*kontrakan*), and apartments. Built around **SDG 12 (Responsible Consumption and Production)** and **SDG 3 (Good Health and Well-Being)**, Sekamar helps roommates coordinate household chores fairly, prevent duplicate supply purchases, track shared spending transparently, and verify receipts with AI vision.
 
-Built by **Trio Telyu-Aviv**.
+Built by **Trio Tel-Asramah**.
 
 ## Features
 
