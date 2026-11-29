@@ -29,6 +29,7 @@ import {
 import { Avatar, IconBadge, Logo, Toggle } from "./ui";
 import ChatPanel from "./ChatPanel";
 import CalendarModal from "./CalendarModal";
+import BudgetAnalyticsModal from "./BudgetAnalyticsModal";
 import { ChoresModal, ManualModal, PatunganModal, SejarahModal } from "./Modals";
 import {
   getA11yServerSnapshot,
@@ -40,8 +41,9 @@ import {
   type TextScale,
 } from "@/lib/a11y";
 import { doneChore, logEntry, pushMsg, resetChatMessages, setAway, swapChore } from "@/lib/actions";
+import { buildBudgetInsight } from "@/lib/analytics";
 import { guessCategory } from "@/lib/assistant";
-import { CATEGORIES, budgetSnapshot, categoryTotals, currentMonthExpenses } from "@/lib/budget";
+import { budgetSnapshot } from "@/lib/budget";
 import { createDemoState } from "@/lib/demo";
 import { formatRp } from "@/lib/format";
 import { memberNameColorClass } from "@/lib/memberColors";
@@ -560,7 +562,9 @@ export default function AIScreen({
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [thinking, setThinking] = useState(false);
-  const [modal, setModal] = useState<"sejarah" | "calendar" | "chores" | "patungan" | "manual" | null>(null);
+  const [modal, setModal] = useState<"sejarah" | "calendar" | "chores" | "patungan" | "manual" | "analytics" | null>(
+    null,
+  );
 
   const syncStatus = useSyncExternalStore(
     subscribeSyncStatus,
@@ -942,54 +946,16 @@ export default function AIScreen({
     }
   }
 
-  function handleOpenBudgetChart() {
+  function handleOpenBudgetAnalytics() {
+    setMobileOpen(false);
+    setModal("analytics");
+  }
+
+  function handleSendBudgetToChat() {
     setMobileOpen(false);
     setModal(null);
-
     const cur = getSnapshot() ?? state;
-    const nowTs = Date.now();
-    const bSnap = budgetSnapshot(cur.expenses, cur.room.budget, nowTs);
-    const paidEntries = currentMonthExpenses(cur.expenses, nowTs).filter((e) => e.amount > 0);
-
-    let insight: string;
-    if (bSnap.total <= 0) {
-      insight =
-        "**Belum ada pengeluaran tercatat bulan ini.** Setelah ada tugas berbayar atau catatan pengeluaran yang selesai, grafik per kategori dan per penghuni akan terisi otomatis di sini.";
-    } else {
-      const catTotals = categoryTotals(cur.expenses, nowTs);
-      const topCat = CATEGORIES.map((cat) => ({ cat, amt: catTotals[cat] }))
-        .filter((x) => x.amt > 0)
-        .sort((a, b) => b.amt - a.amt)[0];
-
-      const byMember = new Map<string, number>();
-      for (const e of paidEntries) {
-        byMember.set(e.paidBy, (byMember.get(e.paidBy) ?? 0) + e.amount);
-      }
-      const topMemberEntry = Array.from(byMember.entries()).sort((a, b) => b[1] - a[1])[0];
-      const topMemberName = topMemberEntry
-        ? (cur.members.find((m) => m.id === topMemberEntry[0])?.name ?? "Penghuni")
-        : null;
-
-      const topCatPct = topCat ? Math.round((topCat.amt / bSnap.total) * 100) : 0;
-      const firstSentence = topCat
-        ? `Pengeluaran terbesar **bulan ini** berasal dari kategori **${topCat.cat}** (**${formatRp(topCat.amt)}**, ${topCatPct}%)${
-            topMemberName && topMemberEntry
-              ? `, dengan kontributor terbesar **${topMemberName}** (**${formatRp(topMemberEntry[1])}**).`
-              : "."
-          }`
-        : `Total pengeluaran tercatat **bulan ini** sebesar **${formatRp(bSnap.total)}**.`;
-
-      const target = cur.room.budget > 0 ? cur.room.budget : 0;
-      const secondSentence =
-        target > 0
-          ? bSnap.total > target
-            ? `Total terpakai **${formatRp(bSnap.total)}** dari batas **${formatRp(target)}** (**lewat ${formatRp(bSnap.total - target)}**).`
-            : `Total terpakai **${formatRp(bSnap.total)}** dari batas **${formatRp(target)}** (${bSnap.pct}%, sisa **${formatRp(target - bSnap.total)}**).`
-          : `Total pengeluaran tercatat **bulan ini** adalah **${formatRp(bSnap.total)}**.`;
-
-      insight = `${firstSentence} ${secondSentence}`;
-    }
-
+    const insight = buildBudgetInsight(cur, Date.now());
     updateState((s) => pushMsg(s, "assistant", insight, { card: { type: "budget_chart" } }));
   }
 
@@ -1191,42 +1157,48 @@ export default function AIScreen({
             </div>
           </button>
 
-          {/* Clickable Budget status block -> inserts deterministic SVG Pie/Donut analysis card into chat */}
-          {state.room.budgetEnabled && (
-            <button
-              type="button"
-              onClick={handleOpenBudgetChart}
-              title="Klik untuk analisis grafik pengeluaran"
-              aria-label="Buka analisis grafik pengeluaran bulanan"
-              className="flex w-full cursor-pointer items-start gap-2.5 rounded-xl px-2 py-2 text-left transition-colors hover:bg-surface2"
-            >
-              <IconBadge size="sm" tone="sage">
-                <Wallet size={14} />
-              </IconBadge>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-[12px] font-medium text-muted">Budget</p>
-                  {budgetTarget > 0 && <span className="rp text-[11.5px] text-subtle">{budget.pct}%</span>}
-                </div>
-                <p className={`rp truncate text-[13px] font-medium ${budgetTone}`}>{budgetLabel}</p>
-                {budgetTarget > 0 && (
-                  <div
-                    className="mt-1.5 h-[3px] overflow-hidden rounded-full bg-surface2"
-                    role="progressbar"
-                    aria-label="Persentase pemakaian budget bulanan"
-                    aria-valuenow={clampedPct}
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                  >
-                    <div
-                      className={`h-full rounded-full bg-gradient-to-r ${budgetGrad}`}
-                      style={{ width: `${clampedPct}%` }}
-                    />
-                  </div>
+          {/* Single unified Budget & Analytics navigation entry (Budget | Consumption | Workload) */}
+          <button
+            type="button"
+            onClick={handleOpenBudgetAnalytics}
+            title="Buka Budget & Analytics (Budget, Consumption, Workload)"
+            aria-label="Buka Budget & Analytics"
+            className="flex w-full cursor-pointer items-start gap-2.5 rounded-xl px-2 py-2 text-left transition-colors hover:bg-surface2"
+          >
+            <IconBadge size="sm" tone="sage">
+              <Wallet size={14} />
+            </IconBadge>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-2">
+                <p className="truncate text-[12px] font-medium text-muted">Budget &amp; Analytics</p>
+                {state.room.budgetEnabled && budgetTarget > 0 && (
+                  <span className="rp shrink-0 text-[11.5px] text-subtle">{budget.pct}%</span>
                 )}
               </div>
-            </button>
-          )}
+              {state.room.budgetEnabled ? (
+                <>
+                  <p className={`rp truncate text-[13px] font-medium ${budgetTone}`}>{budgetLabel}</p>
+                  {budgetTarget > 0 && (
+                    <div
+                      className="mt-1.5 h-[3px] overflow-hidden rounded-full bg-surface2"
+                      role="progressbar"
+                      aria-label="Persentase pemakaian budget bulanan"
+                      aria-valuenow={clampedPct}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                    >
+                      <div
+                        className={`h-full rounded-full bg-gradient-to-r ${budgetGrad}`}
+                        style={{ width: `${clampedPct}%` }}
+                      />
+                    </div>
+                  )}
+                </>
+              ) : (
+                <p className="truncate text-[13px] font-medium text-fg">Analisis &amp; Beban Tugas</p>
+              )}
+            </div>
+          </button>
 
           {/* Shown ONLY when at least 1 active opt-in Patungan bill exists */}
           {patunganBills.length > 0 && (
@@ -1368,7 +1340,15 @@ export default function AIScreen({
           activeMemberId={activeMemberId}
           now={now}
           onClose={() => setModal(null)}
-          onOpenBudgetChart={handleOpenBudgetChart}
+          onOpenBudgetChart={handleOpenBudgetAnalytics}
+        />
+      )}
+      {modal === "analytics" && (
+        <BudgetAnalyticsModal
+          state={state}
+          now={now}
+          onClose={() => setModal(null)}
+          onSendBudgetToChat={handleSendBudgetToChat}
         />
       )}
       {modal === "calendar" && (

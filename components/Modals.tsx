@@ -518,7 +518,7 @@ export function SejarahModal({
             <button
               type="button"
               onClick={onOpenBudgetChart}
-              title="Klik untuk analisis grafik pengeluaran"
+              title="Buka Budget & Analytics"
               className="flex w-full cursor-pointer items-center justify-between rounded-xl border border-line bg-surface2 px-3.5 py-3 text-left transition-colors hover:border-[var(--line-strong)] hover:bg-surface"
             >
               <div>
@@ -526,7 +526,7 @@ export function SejarahModal({
                   Total pengeluaran bulan ini
                   <span className="inline-flex items-center gap-1 rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent">
                     <PieChart size={10} />
-                    Grafik
+                    Budget &amp; Analytics
                   </span>
                 </p>
                 <p className="mt-0.5 text-xs text-muted">{history.filter((e) => !e.cancelled).length} catatan aktif</p>

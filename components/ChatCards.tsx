@@ -46,7 +46,15 @@ interface DonutSlice {
 }
 
 /** Pure-SVG interactive Donut/Pie Chart card with Per Kategori | Per Penghuni toggle. */
-function BudgetChartCard({ state, now }: { state: AppState; now: number }) {
+export function BudgetChartCard({
+  state,
+  now,
+  embedded = false,
+}: {
+  state: AppState;
+  now: number;
+  embedded?: boolean;
+}) {
   const [mode, setMode] = useState<"kategori" | "penghuni">("kategori");
   const [activeId, setActiveId] = useState<string | null>(null);
 
@@ -109,7 +117,7 @@ function BudgetChartCard({ state, now }: { state: AppState; now: number }) {
         : "from-emerald-500 to-teal-500";
 
   return (
-    <div className="mt-3.5 border-t border-line pt-3.5">
+    <div className={embedded ? "" : "mt-3.5 border-t border-line pt-3.5"}>
       {/* Header + Segmented Toggle */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 text-xs font-semibold text-fg">

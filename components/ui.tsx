@@ -116,7 +116,7 @@ export function Modal({
 }: {
   title: string;
   subtitle?: string;
-  maxWidth?: "md" | "lg";
+  maxWidth?: "md" | "lg" | "xl";
   footer?: React.ReactNode;
   onClose: () => void;
   children: React.ReactNode;
@@ -127,7 +127,8 @@ export function Modal({
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  const widthCls = maxWidth === "lg" ? "sm:max-w-lg" : "sm:max-w-md";
+  const widthCls =
+    maxWidth === "xl" ? "sm:max-w-3xl" : maxWidth === "lg" ? "sm:max-w-lg" : "sm:max-w-md";
 
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4">
