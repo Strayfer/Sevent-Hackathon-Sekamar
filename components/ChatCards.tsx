@@ -589,7 +589,7 @@ export default function ChatCardView({
     }
 
     return (
-      <div className="mt-3.5 rounded-xl border border-line bg-surface2/45 p-3.5">
+      <div className="mt-3 rounded-xl border border-line bg-surface2/45 p-3 sm:mt-3.5 sm:p-3.5">
         {/* Card Header: Giliran Hari Ini + Formatted Date */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2.5">
           <div className="flex items-center gap-2">
@@ -653,14 +653,17 @@ export default function ChatCardView({
                     : "bg-surface text-muted ring-1 ring-inset ring-[var(--line)]";
 
                 return (
-                  <li key={c.id} className="flex flex-wrap items-center justify-between gap-2.5 py-2.5 first:pt-2.5 last:pb-1">
-                    <div className="flex min-w-0 flex-1 basis-48 items-start gap-2.5">
+                  <li
+                    key={c.id}
+                    className="flex flex-col gap-2 py-2.5 first:pt-2.5 last:pb-1 sm:flex-row sm:items-center sm:justify-between sm:gap-2.5"
+                  >
+                    <div className="flex min-w-0 flex-1 items-start gap-2.5">
                       <IconBadge size="sm" tone={isMine ? "sage" : "default"}>
                         <ChoreIcon name={c.name} size={14} />
                       </IconBadge>
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <p className="truncate text-[13.5px] font-medium text-fg">{c.name}</p>
+                          <p className="text-[13px] font-medium leading-snug text-fg sm:text-[13.5px]">{c.name}</p>
                           {hasCost && (
                             <span className="rp rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent">
                               {choreCostLabel(c)}
@@ -670,7 +673,7 @@ export default function ChatCardView({
                             {choreStatusLabel(c, state.members, nowDate)}
                           </span>
                         </div>
-                        <p className="mt-0.5 truncate text-[12px] text-muted">
+                        <p className="mt-0.5 text-[12px] leading-snug text-muted">
                           <span
                             className={
                               memberNameColorClass(state.members, effId, "")
@@ -685,7 +688,7 @@ export default function ChatCardView({
                           <span className="text-subtle"> · {choreModeLabel(c)}</span>
                         </p>
                         {chainNames.length > 0 && (
-                          <p className="mt-0.5 truncate text-[11px] text-subtle">
+                          <p className="mt-0.5 text-[11px] leading-snug text-subtle">
                             {tr(lang, "Urutan lanjut:", "Up next:")}{" "}
                             {queue.upcomingIds.map((id, j) => {
                               const cls = memberNameColorClass(state.members, id, "");
@@ -701,7 +704,7 @@ export default function ChatCardView({
                       </div>
                     </div>
 
-                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5 pl-[42px] sm:shrink-0 sm:pl-0">
                       <ChoreActionButtons
                         chore={c}
                         state={state}

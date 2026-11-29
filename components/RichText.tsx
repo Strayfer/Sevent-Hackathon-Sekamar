@@ -286,7 +286,7 @@ export default function RichText({ text, members }: { text: string; members?: Me
   }
 
   return (
-    <div className="flex flex-col gap-2 text-[14px] font-normal leading-[1.6] tracking-normal text-prose">
+    <div className="flex flex-col gap-2 text-[13px] font-normal leading-[1.5] tracking-normal text-prose sm:text-[14px] sm:leading-[1.6]">
       {blocks.map((block, i) =>
         block.kind === "ul" ? (
           <ul key={i} className="flex flex-col gap-1.5 pl-0.5">

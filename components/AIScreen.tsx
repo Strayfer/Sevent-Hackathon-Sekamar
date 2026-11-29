@@ -21,6 +21,7 @@ import {
   Pencil,
   Plus,
   ReceiptText,
+  RotateCcw,
   Settings,
   ShieldCheck,
   SlidersHorizontal,
@@ -49,12 +50,13 @@ import { buildBudgetInsight } from "@/lib/analytics";
 import { guessCategory } from "@/lib/assistant";
 import { getCurrentAccessToken } from "@/lib/auth";
 import { budgetSnapshot } from "@/lib/budget";
-import { getEffectiveNow, getOffsetDays, getServerOffsetDays, subscribeClock } from "@/lib/clock";
+import { getEffectiveNow, getOffsetDays, getServerOffsetDays, setOffsetDays, subscribeClock } from "@/lib/clock";
 import { formatRp } from "@/lib/format";
 import { setLang, tr, useLang } from "@/lib/i18n";
 import { memberNameColorClass } from "@/lib/memberColors";
 import { activePatunganBills, unpaidShareCount } from "@/lib/patungan";
 import {
+  formatLongIndoDate,
   formatShortIndoDate,
   getEffectiveAssignee,
   getLocalDateStr,
@@ -716,7 +718,7 @@ export default function AIScreen({
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [thinking, setThinking] = useState(false);
-  const [focusClockSignal, setFocusClockSignal] = useState(0);
+  const [clockPopoverOpen, setClockPopoverOpen] = useState(false);
   const [modal, setModal] = useState<"sejarah" | "calendar" | "chores" | "patungan" | "manual" | "analytics" | null>(
     null,
   );
@@ -725,6 +727,15 @@ export default function AIScreen({
     const id = window.setInterval(() => setBaseNowMs(Date.now()), 60000);
     return () => window.clearInterval(id);
   }, []);
+
+  useEffect(() => {
+    if (!clockPopoverOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setClockPopoverOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [clockPopoverOpen]);
 
   const now = baseNowMs + demoOffsetDays * DAY_MS;
 
@@ -1488,11 +1499,13 @@ export default function AIScreen({
               )}
               <button
                 type="button"
-                onClick={() => setFocusClockSignal((n) => n + 1)}
-                aria-label={tr(lang, "Buka Kontrol Waktu Demo", "Focus Demo Time Controls")}
+                onClick={() => setClockPopoverOpen((v) => !v)}
+                aria-expanded={clockPopoverOpen}
+                aria-haspopup="dialog"
+                aria-label={tr(lang, "Buka Kontrol Waktu Demo", "Toggle Demo Time Controls")}
                 title={tr(lang, "Kontrol Waktu Demo (Geser hari)", "Demo Time Controls (Shift days)")}
                 className={`icon-badge h-8 gap-1.5 px-2.5 text-[11.5px] font-medium transition-colors hover:bg-surface2 ${
-                  demoOffsetDays !== 0 ? "text-warn" : "text-muted hover:text-fg"
+                  clockPopoverOpen || demoOffsetDays !== 0 ? "text-warn" : "text-muted hover:text-fg"
                 }`}
               >
                 <Clock size={14} />
@@ -1525,19 +1538,80 @@ export default function AIScreen({
           </div>
         )}
 
-        <ChatPanel
-          state={state}
-          activeMemberId={activeMemberId}
-          memberRole={memberRole}
-          demoOffsetDays={demoOffsetDays}
-          focusClockSignal={focusClockSignal}
-          now={now}
-          thinking={thinking}
-          readOnly={isReadOnlyDemo}
-          onSend={handleSend}
-          onOpenCalendar={() => setModal("calendar")}
-          onOpenSettings={onOpenSettings}
-        />
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          {/* Non-modal Top-Left Floating Demo Time-Travel Popover (Admin only, chat remains interactive underneath) */}
+          {isAdmin && clockPopoverOpen && (
+            <div
+              role="dialog"
+              aria-modal="false"
+              aria-label={tr(lang, "Kontrol Waktu Demo", "Demo Time Controls")}
+              className="card animate-rise absolute left-3 top-3 z-30 w-[260px] max-w-[calc(100vw-24px)] rounded-2xl p-3 shadow-lg"
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-line pb-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-fg">
+                  <CalendarClock size={14} className="text-amber-500" />
+                  <span>{tr(lang, "Waktu Demo", "Demo Time")}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setClockPopoverOpen(false)}
+                  aria-label={tr(lang, "Tutup kontrol waktu demo", "Close demo time controls")}
+                  className="flex h-6 w-6 items-center justify-center rounded-full text-subtle transition-colors hover:bg-surface2 hover:text-fg"
+                >
+                  <X size={13} />
+                </button>
+              </div>
+
+              <div className="mt-2.5 flex items-center justify-between gap-2">
+                <span className="rp text-[12.5px] font-medium text-fg">{formatLongIndoDate(todayStr)}</span>
+                {demoOffsetDays !== 0 && (
+                  <span className="rp shrink-0 rounded-full bg-warn-soft px-2 py-0.5 text-[10.5px] font-semibold text-warn">
+                    {demoOffsetDays > 0 ? `+${demoOffsetDays}` : demoOffsetDays} {tr(lang, "hari", "d")}
+                  </span>
+                )}
+              </div>
+
+              <div className="mt-2.5 grid grid-cols-4 gap-1.5">
+                {([-7, -1, 1, 7] as const).map((delta) => (
+                  <button
+                    key={delta}
+                    type="button"
+                    onClick={() => setOffsetDays(getOffsetDays() + delta)}
+                    className="btn btn-secondary btn-sm rp h-7 rounded-lg px-0 text-[11.5px]"
+                    title={tr(lang, `Geser ${delta > 0 ? `+${delta}` : delta} hari`, `Shift ${delta} days`)}
+                  >
+                    {delta > 0 ? `+${delta}` : delta}
+                  </button>
+                ))}
+              </div>
+
+              <div className="mt-2 flex items-center justify-between gap-2 pt-0.5">
+                <span className="text-[11px] text-subtle">{tr(lang, "Geser hari lokal", "Local day offset")}</span>
+                <button
+                  type="button"
+                  disabled={demoOffsetDays === 0}
+                  onClick={() => setOffsetDays(0)}
+                  className="btn btn-ghost btn-sm h-7 rounded-lg px-2 text-[11.5px] font-medium text-accent hover:bg-accent-soft disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <RotateCcw size={11} />
+                  {tr(lang, "Hari Ini", "Today")}
+                </button>
+              </div>
+            </div>
+          )}
+
+          <ChatPanel
+            state={state}
+            activeMemberId={activeMemberId}
+            memberRole={memberRole}
+            now={now}
+            thinking={thinking}
+            readOnly={isReadOnlyDemo}
+            onSend={handleSend}
+            onOpenCalendar={() => setModal("calendar")}
+            onOpenSettings={onOpenSettings}
+          />
+        </div>
       </div>
 
       {modal === "manual" && !isReadOnlyDemo && (

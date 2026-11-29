@@ -2,9 +2,9 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
-  CalendarClock,
   Check,
   CheckCircle2,
+  ChevronDown,
   CircleAlert,
   Copy,
   History,
@@ -15,7 +15,6 @@ import {
   Mic,
   MicOff,
   Paperclip,
-  RotateCcw,
   Volume2,
   VolumeX,
   X,
@@ -34,7 +33,6 @@ import {
 } from "@/lib/a11y";
 import { buildLiveSitrep } from "@/lib/actions";
 import { formatRp } from "@/lib/format";
-import { getOffsetDays, setOffsetDays } from "@/lib/clock";
 import { tr, useLang } from "@/lib/i18n";
 import { compressReceiptImage, proofMeta } from "@/lib/image";
 import { memberNameColorClass } from "@/lib/memberColors";
@@ -43,7 +41,6 @@ import {
   choreModeLabel,
   choreModeShortLabel,
   choreStatusLabel,
-  formatShortIndoDate,
   getLocalDateStr,
   isIntervalTaskDue,
 } from "@/lib/rotation";
@@ -95,8 +92,6 @@ export default function ChatPanel({
   state,
   activeMemberId,
   memberRole = "member",
-  demoOffsetDays = 0,
-  focusClockSignal = 0,
   now,
   thinking,
   readOnly = false,
@@ -107,8 +102,6 @@ export default function ChatPanel({
   state: AppState;
   activeMemberId: string | null;
   memberRole?: "admin" | "member";
-  demoOffsetDays?: number;
-  focusClockSignal?: number;
   now: number;
   thinking: boolean;
   readOnly?: boolean;
@@ -132,7 +125,7 @@ export default function ChatPanel({
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [listening, setListening] = useState(false);
-  const [clockHighlight, setClockHighlight] = useState(false);
+  const [roommatesExpanded, setRoommatesExpanded] = useState(false);
   const [lightbox, setLightbox] = useState<{
     src: string;
     title: string;
@@ -148,21 +141,7 @@ export default function ChatPanel({
   const fileRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const recRef = useRef<SpeechRecognitionInstance | null>(null);
-  const demoClockBarRef = useRef<HTMLDivElement>(null);
-  const demoClockFirstBtnRef = useRef<HTMLButtonElement>(null);
   const lastSeenIdRef = useRef<string | null>(state.chatMessages[state.chatMessages.length - 1]?.id ?? null);
-
-  useEffect(() => {
-    if (focusClockSignal <= 0) return;
-    demoClockBarRef.current?.scrollIntoView({ behavior: a11y.reduceMotion ? "auto" : "smooth", block: "nearest" });
-    demoClockFirstBtnRef.current?.focus({ preventScroll: true });
-    const startId = window.setTimeout(() => setClockHighlight(true), 0);
-    const stopId = window.setTimeout(() => setClockHighlight(false), 1800);
-    return () => {
-      window.clearTimeout(startId);
-      window.clearTimeout(stopId);
-    };
-  }, [focusClockSignal, a11y.reduceMotion]);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -297,57 +276,52 @@ export default function ChatPanel({
   const appOrigin = typeof window !== "undefined" ? window.location.origin : "";
   const sitrepWaHref = buildWhatsAppDeepLink(formatDailyBriefingWhatsApp(state, now, appOrigin));
 
-  const sitrepKey = `${activeMemberId ?? "anon"}-${todayStr}`;
-  const roommatesSummaryText = sitrep.roommateTurns
-    .map(
-      (grp) =>
-        `${grp.member.name}: ${grp.tasks
-          .map((t) => `${t.chore.name} (${t.statusText})`)
-          .join(", ")}`,
-    )
-    .join(". ");
+  const totalRoommateTasks = sitrep.roommateTurns.reduce((sum, grp) => sum + grp.tasks.length, 0);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-transparent">
-      {/* Unified Shared Chat Stream with Ephemeral Two-Salvo Live Opening Sitrep at the top */}
+      {/* Unified Shared Chat Stream with Single Ephemeral Opening Sitrep Card (Zone 1 Personal + Zone 2 Roommates) */}
       <div
         ref={scrollRef}
         aria-live="polite"
         aria-relevant="additions"
-        className="fade-y min-h-0 flex-1 overflow-y-auto overflow-x-hidden bg-transparent px-4 py-6 sm:px-6"
+        className="fade-y min-h-0 flex-1 overflow-y-auto overflow-x-hidden bg-transparent px-3 py-4 sm:px-6 sm:py-6"
       >
-        <div className="mx-auto flex w-full max-w-[680px] flex-col gap-5 pb-4">
-          {/* SALVO 1: Personalized viewer turns & actions (ephemeral, keyed by activeMemberId + demo date) */}
-          <article key={`sitrep-personal-${sitrepKey}`} className="animate-rise flex items-start gap-3">
+        <div className="mx-auto flex w-full max-w-[680px] flex-col gap-4 pb-4 sm:gap-5">
+          {/* Single Combined Sitrep Card (ephemeral per viewer & demo date; never persisted to Supabase) */}
+          <article className="animate-rise flex items-start gap-2.5 sm:gap-3">
             <div className="mt-1 shrink-0" aria-hidden="true">
               <Logo size={32} />
             </div>
             <div className="min-w-0 flex-1">
-              <div className="card rounded-2xl p-4 sm:p-5">
+              <div className="card rounded-2xl p-3.5 sm:p-5">
+                {/* ZONE 1: Viewer's personalized briefing & direct actions */}
                 <RichText text={sitrep.greetingText} members={state.members} />
 
                 {sitrep.myTasks.length > 0 && (
-                  <ul className="mt-3 divide-y divide-[var(--line)] border-t border-line pt-1">
+                  <ul className="mt-2.5 divide-y divide-[var(--line)] border-t border-line pt-1 sm:mt-3">
                     {sitrep.myTasks.map((c) => {
                       const hasCost = (c.cost ?? 0) > 0;
                       const intervalDue = c.mode === "interval" && isIntervalTaskDue(c, todayStr);
                       return (
                         <li
                           key={c.id}
-                          className="flex flex-wrap items-center justify-between gap-2.5 py-2.5 last:pb-0"
+                          className="flex flex-col gap-2 py-2.5 last:pb-0 sm:flex-row sm:items-center sm:justify-between sm:gap-2.5"
                         >
-                          <div className="flex min-w-0 flex-1 basis-44 items-center gap-2.5">
+                          <div className="flex min-w-0 flex-1 items-start gap-2.5 sm:items-center">
                             <IconBadge size="sm" tone="sage">
                               <ChoreIcon name={c.name} size={14} />
                             </IconBadge>
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <p className="truncate text-[14px] font-medium text-fg">{c.name}</p>
+                                <p className="text-[13.5px] font-medium leading-snug text-fg sm:text-[14px]">
+                                  {c.name}
+                                </p>
                                 {hasCost && (
                                   <span className="rp text-[12px] font-medium text-accent">{choreCostLabel(c)}</span>
                                 )}
                               </div>
-                              <p className="truncate text-[12px] text-muted">
+                              <p className="mt-0.5 text-[12px] leading-snug text-muted">
                                 {choreModeLabel(c)}
                                 {c.mode === "shift" && (
                                   <span className="text-subtle"> · {choreStatusLabel(c, state.members, nowDate)}</span>
@@ -362,14 +336,16 @@ export default function ChatPanel({
                             </div>
                           </div>
                           {!readOnly && (
-                            <ChoreActionButtons
-                              chore={c}
-                              state={state}
-                              activeMemberId={activeMemberId}
-                              memberRole={memberRole}
-                              readOnly={readOnly}
-                              nowDate={nowDate}
-                            />
+                            <div className="flex flex-wrap items-center gap-1.5 pl-[42px] sm:shrink-0 sm:pl-0">
+                              <ChoreActionButtons
+                                chore={c}
+                                state={state}
+                                activeMemberId={activeMemberId}
+                                memberRole={memberRole}
+                                readOnly={readOnly}
+                                nowDate={nowDate}
+                              />
+                            </div>
                           )}
                         </li>
                       );
@@ -377,14 +353,14 @@ export default function ChatPanel({
                   </ul>
                 )}
 
-                <div className="mt-3.5 flex flex-wrap gap-2 border-t border-line pt-3">
+                <div className="no-scrollbar mt-3 flex flex-nowrap items-center gap-1.5 overflow-x-auto border-t border-line pt-2.5 sm:mt-3.5 sm:flex-wrap sm:gap-2 sm:overflow-visible sm:pt-3">
                   {!readOnly &&
                     quickReplies.map((q) => (
                       <button
                         key={q.label}
                         type="button"
                         disabled={thinking}
-                        className="btn btn-secondary btn-sm h-8 rounded-full px-3 text-[12.5px]"
+                        className="btn btn-secondary btn-sm h-7 shrink-0 whitespace-nowrap rounded-full px-2.5 text-[12px] sm:h-8 sm:px-3 sm:text-[12.5px]"
                         onClick={() => void submit(q.label)}
                       >
                         {q.icon}
@@ -401,13 +377,114 @@ export default function ChatPanel({
                         "Kirim ringkasan jadwal kamar hari ini ke grup WhatsApp",
                         "Share today's room schedule summary to WhatsApp",
                       )}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-full border border-emerald-600/30 bg-emerald-50 px-3 text-[12.5px] font-medium text-emerald-700 transition-colors hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-400 dark:hover:bg-emerald-500/20"
+                      className="inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-emerald-600/30 bg-emerald-50 px-2.5 text-[12px] font-medium text-emerald-700 transition-colors hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-400 dark:hover:bg-emerald-500/20 sm:h-8 sm:px-3 sm:text-[12.5px]"
                     >
-                      <MessageCircle size={13} />
+                      <MessageCircle size={12.5} />
                       {tr(lang, "Ingatkan lewat WA", "Remind via WA")}
                     </a>
                   )}
                 </div>
+
+                {/* ZONE 2: Roommates' effective turns today (inline, >=sm expanded, <sm collapsed with chevron, skipped if empty) */}
+                {sitrep.roommateTurns.length > 0 && (
+                  <div className="mt-3 border-t border-line pt-2.5 sm:pt-3">
+                    {/* Mobile (<sm): compact 1-line tappable trigger */}
+                    <button
+                      type="button"
+                      onClick={() => setRoommatesExpanded((v) => !v)}
+                      aria-expanded={roommatesExpanded}
+                      className="flex w-full items-center justify-between gap-2 rounded-lg py-1 text-left text-[12px] font-medium text-muted transition-colors hover:text-fg sm:hidden"
+                    >
+                      <span>
+                        {tr(lang, "Giliran teman sekamar", "Roommates' turns")} ·{" "}
+                        <span className="rp text-fg">
+                          {totalRoommateTasks} {tr(lang, "tugas", "tasks")}
+                        </span>
+                      </span>
+                      <ChevronDown
+                        size={14}
+                        className={`shrink-0 text-subtle transition-transform ${roommatesExpanded ? "rotate-180" : ""}`}
+                      />
+                    </button>
+
+                    {/* Desktop/Tablet (>=sm): muted section header */}
+                    <p className="hidden text-[12px] font-medium text-muted sm:block">
+                      {tr(lang, "Giliran teman sekamar", "Roommates' turns")}
+                    </p>
+
+                    <div className={`${roommatesExpanded ? "mt-2 block" : "hidden"} sm:mt-2 sm:block`}>
+                      <div className="flex flex-col gap-2.5">
+                        {sitrep.roommateTurns.map(({ member, tasks }) => {
+                          const memberCls = memberNameColorClass(state.members, member.id, "text-fg");
+                          return (
+                            <div key={member.id} className="flex flex-col gap-1">
+                              <p className={`text-[12.5px] font-semibold ${memberCls}`}>{member.name}</p>
+                              <ul className="divide-y divide-[var(--line)] rounded-xl border border-line bg-surface2/45 px-2.5 sm:px-3">
+                                {tasks.map((t) => {
+                                  const hasCost = (t.chore.cost ?? 0) > 0;
+                                  const waMsg = formatTaskReminderWhatsApp({
+                                    roomName: state.room.name || "Sekamar",
+                                    assigneeName: member.name,
+                                    taskTitle: t.chore.name,
+                                    amount: t.chore.cost ?? 0,
+                                    dueStatus: t.waDueStatus,
+                                    origin: appOrigin,
+                                  });
+                                  const waHref = buildWhatsAppDeepLink(waMsg);
+                                  return (
+                                    <li
+                                      key={t.chore.id}
+                                      className="flex flex-col gap-1.5 py-2 text-[12px] first:pt-2 last:pb-2 sm:flex-row sm:items-center sm:justify-between sm:gap-2 sm:text-[12.5px]"
+                                    >
+                                      <p className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5 leading-snug text-prose">
+                                        <span className="font-medium text-fg">{t.chore.name}</span>
+                                        <span className="text-subtle">·</span>
+                                        <span className="text-muted">{choreModeShortLabel(t.chore.mode)}</span>
+                                        <span className="text-subtle">·</span>
+                                        {t.isIntervalDue ? (
+                                          <span className="rounded px-1.5 py-px text-[11px] font-semibold text-amber-800 bg-amber-500/15 dark:text-amber-300 dark:bg-amber-500/18">
+                                            {t.statusText}
+                                          </span>
+                                        ) : (
+                                          <span className="rounded px-1.5 py-px text-[11px] font-medium text-sky-700 bg-sky-500/10 dark:text-sky-300 dark:bg-sky-500/15">
+                                            {t.statusText}
+                                          </span>
+                                        )}
+                                        {hasCost && (
+                                          <>
+                                            <span className="text-subtle">·</span>
+                                            <span className="rp font-semibold text-accent">
+                                              {choreCostLabel(t.chore)}
+                                            </span>
+                                          </>
+                                        )}
+                                      </p>
+                                      <a
+                                        href={waHref}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        title={tr(
+                                          lang,
+                                          `Kirim pengingat ${t.chore.name} ke ${member.name} via WhatsApp`,
+                                          `Send ${t.chore.name} reminder to ${member.name} via WhatsApp`,
+                                        )}
+                                        aria-label={`Ingatkan WA ${member.name} untuk ${t.chore.name}`}
+                                        className="btn btn-ghost btn-sm h-6 w-fit shrink-0 rounded-full px-2 text-[11px] text-emerald-700 hover:bg-emerald-500/10 dark:text-emerald-400"
+                                      >
+                                        <MessageCircle size={11} />
+                                        <span>{tr(lang, "Ingatkan WA", "Remind WA")}</span>
+                                      </a>
+                                    </li>
+                                  );
+                                })}
+                              </ul>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="mt-1.5 flex items-center gap-0.5 pl-1">
@@ -436,123 +513,6 @@ export default function ChatPanel({
               </div>
             </div>
           </article>
-
-          {/* SALVO 2: Other roommates' assignments today (ephemeral, skipped cleanly if nobody else has anything today) */}
-          {sitrep.roommateTurns.length > 0 && (
-            <article key={`sitrep-roommates-${sitrepKey}`} className="animate-rise flex items-start gap-3">
-              <div className="mt-1 shrink-0" aria-hidden="true">
-                <Logo size={32} />
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="card rounded-2xl p-4 sm:p-5">
-                  <h3 className="text-[14px] font-semibold text-fg">
-                    {tr(lang, "Giliran teman sekamar hari ini", "Roommates' turns today")}
-                  </h3>
-
-                  <div className="mt-3 flex flex-col gap-3.5 border-t border-line pt-3">
-                    {sitrep.roommateTurns.map(({ member, tasks }) => {
-                      const memberCls = memberNameColorClass(state.members, member.id, "text-fg");
-                      return (
-                        <div key={member.id} className="flex flex-col gap-1.5">
-                          <p className={`text-[13px] font-semibold ${memberCls}`}>{member.name}</p>
-                          <ul className="divide-y divide-[var(--line)] rounded-xl border border-line bg-surface2/55 px-3">
-                            {tasks.map((t) => {
-                              const hasCost = (t.chore.cost ?? 0) > 0;
-                              const waMsg = formatTaskReminderWhatsApp({
-                                roomName: state.room.name || "Sekamar",
-                                assigneeName: member.name,
-                                taskTitle: t.chore.name,
-                                amount: t.chore.cost ?? 0,
-                                dueStatus: t.waDueStatus,
-                                origin: appOrigin,
-                              });
-                              const waHref = buildWhatsAppDeepLink(waMsg);
-                              return (
-                                <li
-                                  key={t.chore.id}
-                                  className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-[12.5px] first:pt-2.5 last:pb-2.5"
-                                >
-                                  <div className="min-w-0 flex-1 basis-48">
-                                    <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-prose">
-                                      <span className="font-medium text-fg">{t.chore.name}</span>
-                                      <span className="text-subtle">·</span>
-                                      <span className="text-muted">{choreModeShortLabel(t.chore.mode)}</span>
-                                      <span className="text-subtle">·</span>
-                                      {t.isIntervalDue ? (
-                                        <span className="rounded px-1.5 py-px text-[11.5px] font-semibold text-amber-800 bg-amber-500/15 dark:text-amber-300 dark:bg-amber-500/18">
-                                          {t.statusText}
-                                        </span>
-                                      ) : (
-                                        <span className="font-medium text-sky-700 dark:text-sky-300">
-                                          {t.statusText}
-                                        </span>
-                                      )}
-                                      {hasCost && (
-                                        <>
-                                          <span className="text-subtle">·</span>
-                                          <span className="rp font-semibold text-accent">
-                                            {choreCostLabel(t.chore)}
-                                          </span>
-                                        </>
-                                      )}
-                                    </p>
-                                  </div>
-                                  <a
-                                    href={waHref}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    title={tr(
-                                      lang,
-                                      `Kirim pengingat ${t.chore.name} ke ${member.name} via WhatsApp`,
-                                      `Send ${t.chore.name} reminder to ${member.name} via WhatsApp`,
-                                    )}
-                                    aria-label={`Ingatkan WA ${member.name} untuk ${t.chore.name}`}
-                                    className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-emerald-600/30 bg-emerald-50 px-2.5 text-[11.5px] font-medium text-emerald-700 transition-colors hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-400 dark:hover:bg-emerald-500/20"
-                                  >
-                                    <MessageCircle size={11} />
-                                    <span>{tr(lang, "Ingatkan WA", "Remind WA")}</span>
-                                  </a>
-                                </li>
-                              );
-                            })}
-                          </ul>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="mt-1.5 flex items-center gap-0.5 pl-1">
-                  {ttsSupported && roommatesSummaryText && (
-                    <button
-                      type="button"
-                      className={`rounded-full p-1.5 transition-colors hover:bg-surface2 ${
-                        speakingId === "__sitrep_roommates__" ? "text-accent" : "text-subtle hover:text-fg"
-                      }`}
-                      onClick={() => toggleSpeak("__sitrep_roommates__", roommatesSummaryText)}
-                      aria-label={speakingId === "__sitrep_roommates__" ? "Hentikan suara" : "Bacakan giliran teman"}
-                      title={speakingId === "__sitrep_roommates__" ? "Hentikan suara" : "Bacakan"}
-                    >
-                      {speakingId === "__sitrep_roommates__" ? <VolumeX size={14} /> : <Volume2 size={14} />}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="rounded-full p-1.5 text-subtle transition-colors hover:bg-surface2 hover:text-fg"
-                    onClick={() => void copyReply("__sitrep_roommates__", roommatesSummaryText)}
-                    aria-label={copiedId === "__sitrep_roommates__" ? "Tersalin" : "Salin giliran teman"}
-                    title={copiedId === "__sitrep_roommates__" ? "Tersalin" : "Salin"}
-                  >
-                    {copiedId === "__sitrep_roommates__" ? (
-                      <Check size={14} className="text-ok" />
-                    ) : (
-                      <Copy size={14} />
-                    )}
-                  </button>
-                </div>
-              </div>
-            </article>
-          )}
 
           {/* Shared Synced Room Chat Messages */}
           {state.chatMessages.map((m) => {
@@ -586,7 +546,7 @@ export default function ChatPanel({
                     {senderLabel}
                   </span>
                   <div
-                    className={`max-w-[82%] rounded-[20px] px-4 py-2.5 text-[14px] font-normal leading-[1.6] ${
+                    className={`max-w-[85%] rounded-[20px] px-3.5 py-2 text-[13px] font-normal leading-[1.5] sm:max-w-[82%] sm:px-4 sm:py-2.5 sm:text-[14px] sm:leading-[1.6] ${
                       isOwn
                         ? "rounded-br-md bg-bubble-user-bg text-bubble-user-fg"
                         : "card rounded-bl-md text-prose"
@@ -635,12 +595,12 @@ export default function ChatPanel({
             const assistantImg = m.proofImageUrl ?? m.proofImage;
 
             return (
-              <article key={m.id} className="animate-rise flex items-start gap-3">
+              <article key={m.id} className="animate-rise flex items-start gap-2.5 sm:gap-3">
                 <div className="mt-1 shrink-0" aria-hidden="true">
                   <Logo size={32} />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="card rounded-2xl p-4 sm:p-5">
+                  <div className="card rounded-2xl p-3.5 sm:p-5">
                     {m.content && <RichText text={m.content} members={state.members} />}
                     {assistantImg && !m.card && (
                       <div className="mt-2.5 flex flex-wrap items-center gap-2">
@@ -782,55 +742,6 @@ export default function ChatPanel({
               <button type="button" onClick={toggleMic} className="underline">
                 Selesai
               </button>
-            </div>
-          )}
-
-          {!readOnly && memberRole === "admin" && (
-            <div
-              id="demo-clock-bar"
-              ref={demoClockBarRef}
-              className={`mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-surface px-3 py-1.5 text-xs shadow-xs transition-all ${
-                clockHighlight ? "border-amber-500 ring-2 ring-amber-500/40" : "border-line"
-              }`}
-              aria-label={tr(lang, "Kontrol Waktu Demo", "Demo Time Controls")}
-            >
-              <div className="flex min-w-0 items-center gap-1.5">
-                <CalendarClock size={14} className="shrink-0 text-amber-500" />
-                <span className="hidden font-medium text-muted sm:inline">
-                  {tr(lang, "Kontrol Waktu Demo:", "Demo Time:")}
-                </span>
-                <span className="rp truncate font-semibold text-fg">{formatShortIndoDate(todayStr)}</span>
-                {demoOffsetDays !== 0 && (
-                  <span className="rp rounded-full bg-warn-soft px-2 py-0.5 text-[10.5px] font-semibold text-warn">
-                    {demoOffsetDays > 0 ? `+${demoOffsetDays}` : demoOffsetDays} {tr(lang, "hari", "d")}
-                  </span>
-                )}
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1">
-                {([-7, -1, 1, 7] as const).map((delta, idx) => (
-                  <button
-                    key={delta}
-                    ref={idx === 0 ? demoClockFirstBtnRef : undefined}
-                    type="button"
-                    onClick={() => setOffsetDays(getOffsetDays() + delta)}
-                    className="btn btn-secondary btn-sm rp h-6 rounded-lg px-2 text-[11px]"
-                    title={tr(lang, `Geser ${delta > 0 ? `+${delta}` : delta} hari`, `Shift ${delta} days`)}
-                  >
-                    {delta > 0 ? `+${delta}` : delta}
-                  </button>
-                ))}
-                <span className="px-0.5 text-[11px] text-subtle">{tr(lang, "hari", "days")}</span>
-                <button
-                  type="button"
-                  disabled={demoOffsetDays === 0}
-                  onClick={() => setOffsetDays(0)}
-                  className="btn btn-ghost btn-sm h-6 rounded-lg px-2 text-[11px] font-medium text-accent hover:bg-accent-soft disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  <RotateCcw size={11} />
-                  {tr(lang, "Hari Ini", "Today")}
-                </button>
-              </div>
             </div>
           )}
 
