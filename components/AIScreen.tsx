@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   Accessibility,
   ArrowLeft,
@@ -27,13 +27,13 @@ import {
   Sun,
   Volume2,
   VolumeX,
-  Wallet,
   X,
 } from "lucide-react";
 import { Avatar, IconBadge, Logo, Toggle } from "./ui";
 import ChatPanel from "./ChatPanel";
+import { BudgetChartCard } from "./ChatCards";
 import CalendarModal from "./CalendarModal";
-import BudgetAnalyticsModal from "./BudgetAnalyticsModal";
+import BudgetAnalyticsModal, { type AnalyticsTab } from "./BudgetAnalyticsModal";
 import DemoClockPopover from "./DemoClockPopover";
 import { ChoresModal, ManualModal, PatunganModal, SejarahModal } from "./Modals";
 import {
@@ -46,8 +46,13 @@ import {
   type TextScale,
 } from "@/lib/a11y";
 import { doneChore, logEntry, pushMsg, resetChatMessages, setAway } from "@/lib/actions";
-import { buildBudgetInsight } from "@/lib/analytics";
-import { guessCategory } from "@/lib/assistant";
+import { buildBudgetInsight, buildResponsibilityReport, computeConsumptionAnalytics } from "@/lib/analytics";
+import {
+  buildDuplicateConfirmReply,
+  checkRollingDuplicatePurchase,
+  guessCategory,
+  matchChoreByText,
+} from "@/lib/assistant";
 import { getCurrentAccessToken } from "@/lib/auth";
 import { budgetSnapshot } from "@/lib/budget";
 import { getEffectiveNow, getOffsetDays, getServerOffsetDays, subscribeClock } from "@/lib/clock";
@@ -66,6 +71,7 @@ import {
   getCurrentTutorialStep,
   getTutorialServerSnapshot,
   getTutorialSnapshot,
+  registerTutorialActionRunner,
   subscribeTutorial,
 } from "@/lib/tutorial";
 import {
@@ -109,11 +115,9 @@ function buildCardFromType(
   if (cardType === "budget_chart") return { type: "budget_chart" };
   if (cardType === "calendar_cta") return { type: "calendar_cta" };
   if (cardType === "manual_cta") return { type: "manual_cta" };
+  if (cardType === "responsibility") return { type: "responsibility" };
   if (cardType === "budget") {
-    if (state.room.budgetEnabled && state.room.budget > 0) {
-      return { type: "budget", ...budgetSnapshot(state.expenses, state.room.budget, nowMs) };
-    }
-    return { type: "budget_chart" };
+    return { type: "budget", ...budgetSnapshot(state.expenses, state.room.budget, nowMs) };
   }
   return undefined;
 }
@@ -731,6 +735,7 @@ export default function AIScreen({
   const [mobileOpen, setMobileOpen] = useState(false);
   const [thinking, setThinking] = useState(false);
   const [clockPopoverOpen, setClockPopoverOpen] = useState(false);
+  const [analyticsTab, setAnalyticsTab] = useState<AnalyticsTab>("budget");
   const [modal, setModal] = useState<"sejarah" | "calendar" | "chores" | "patungan" | "manual" | "analytics" | null>(
     null,
   );
@@ -758,9 +763,52 @@ export default function AIScreen({
   );
   const tutorial = useSyncExternalStore(subscribeTutorial, getTutorialSnapshot, getTutorialServerSnapshot);
   const tutorialOpenedDrawerRef = useRef(false);
+  const tutorialOpenedModalRef = useRef(false);
+
+  // Register deterministic tutorial entryAction runner so modals & tabs open BEFORE TutorialOverlay measures targets
+  useEffect(() => {
+    return registerTutorialActionRunner((step) => {
+      if (step.screen !== "ai") return;
+      if (step.entryAction === "open-consumption-budget") {
+        tutorialOpenedModalRef.current = true;
+        setMobileOpen(false);
+        setAnalyticsTab("budget");
+        setModal("analytics");
+      } else if (
+        step.entryAction === "open-consumption-resources" ||
+        step.entryAction === "open-responsibility-report"
+      ) {
+        tutorialOpenedModalRef.current = true;
+        setMobileOpen(false);
+        setAnalyticsTab("consumption");
+        setModal("analytics");
+      } else if (step.entryAction === "open-waste-task") {
+        const nodes = document.querySelectorAll<HTMLElement>('[data-tutorial="waste-segregated"]');
+        const alreadyVisible = Array.from(nodes).some((el) => {
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.height > 0;
+        });
+        if (!alreadyVisible) {
+          tutorialOpenedModalRef.current = true;
+          setMobileOpen(false);
+          setModal("chores");
+        }
+      } else if (step.entryAction === "close-modals" || !step.entryAction) {
+        if (tutorialOpenedModalRef.current) {
+          tutorialOpenedModalRef.current = false;
+          setModal(null);
+        }
+      }
+    });
+  }, []);
 
   // Coordinate mobile drawer & desktop sidebar programmatically for tutorial nav-* steps (and close cleanly on skip/complete)
   useEffect(() => {
+    if (!tutorial.active && tutorialOpenedModalRef.current) {
+      tutorialOpenedModalRef.current = false;
+      const raf = window.requestAnimationFrame(() => setModal(null));
+      return () => window.cancelAnimationFrame(raf);
+    }
     const step = getCurrentTutorialStep(tutorial);
     if (step && step.screen === "ai" && step.mobileDrawer) {
       const raf = window.requestAnimationFrame(() => {
@@ -795,6 +843,7 @@ export default function AIScreen({
     receipt: ProofMeta | null,
     proofImage: string | null,
     ocrResult: VerifyReceiptResult | null,
+    opts?: { forceDuplicate?: boolean; skipUserPush?: boolean; choreId?: string; amount?: number },
   ): Promise<boolean> {
     if (isReadOnlyDemo) return false;
     const cur = getSnapshot();
@@ -809,14 +858,16 @@ export default function AIScreen({
         : tr(lang, "Mengunggah bukti transaksi", "Uploading transaction proof"));
 
     // 1. Optimistically append user message to shared room feed so all devices see it immediately
-    updateState((s) =>
-      pushMsg(s, "user", displayText, {
-        senderMemberId: me?.id,
-        senderName: me?.name,
-        proofImage: proofImage ?? undefined,
-        ocrSummary,
-      }),
-    );
+    if (!opts?.skipUserPush) {
+      updateState((s) =>
+        pushMsg(s, "user", displayText, {
+          senderMemberId: me?.id,
+          senderName: me?.name,
+          proofImage: proofImage ?? undefined,
+          ocrSummary,
+        }),
+      );
+    }
 
     const latestAfterUser = getSnapshot();
     if (!latestAfterUser || !me) return false;
@@ -824,6 +875,38 @@ export default function AIScreen({
     const nowDate = getEffectiveNow(isAdmin);
     const userIsAdmin = me.id === latestAfterUser.adminMemberId;
     const validProof = !!proofImage && ocrResult?.isValidReceipt !== false;
+
+    const maybePromptDuplicate = (candidateChoreId: string | undefined, resolvedAmount: number | undefined): boolean => {
+      if (opts?.forceDuplicate || !candidateChoreId) return false;
+      const dup = checkRollingDuplicatePurchase(latestAfterUser, candidateChoreId, nowDate.getTime(), lang);
+      if (!dup) return false;
+      const payload = buildDuplicateConfirmReply(dup, resolvedAmount, trimmedText || undefined, lang);
+      updateState((s) => pushMsg(s, "assistant", payload.reply, { card: payload.card }));
+      return true;
+    };
+
+    if (!trimmedText && !proofImage && opts?.forceDuplicate && opts?.choreId) {
+      const target = latestAfterUser.chores.find((c) => c.id === opts.choreId);
+      if (target && target.mode !== "shift") {
+        const effId = getEffectiveAssignee(target, latestAfterUser.members, nowDate);
+        updateState((s) =>
+          doneChore(
+            s,
+            target.id,
+            me.id,
+            effId ?? me.id,
+            undefined,
+            nowDate,
+            opts.amount ?? target.cost,
+            undefined,
+            undefined,
+            undefined,
+            lang,
+          ),
+        );
+      }
+      return false;
+    }
 
     // 2. Direct photo-only upload via paperclip: auto-match active paid task or log verified receipt
     if (!trimmedText && proofImage) {
@@ -846,6 +929,7 @@ export default function AIScreen({
       if (matchedTask) {
         const effId = getEffectiveAssignee(matchedTask, latestAfterUser.members, nowDate);
         const resolvedCost = ocrResult?.amount && ocrResult.amount >= 100 ? ocrResult.amount : matchedTask.cost;
+        if (maybePromptDuplicate(matchedTask.id, resolvedCost)) return false;
         updateState((s) =>
           doneChore(
             s,
@@ -962,6 +1046,7 @@ export default function AIScreen({
           if (matchedTask) {
             const effId = getEffectiveAssignee(matchedTask, latestAfterUser.members, nowDate);
             const resolvedCost = ocrResult.amount && ocrResult.amount >= 100 ? ocrResult.amount : matchedTask.cost;
+            if (maybePromptDuplicate(matchedTask.id, resolvedCost)) return false;
             updateState((s) =>
               doneChore(
                 s,
@@ -1069,6 +1154,7 @@ export default function AIScreen({
           );
           return false;
         }
+        if (maybePromptDuplicate(task.id, resolvedCost)) return false;
         usedReceipt = !!(receipt || proofImage);
         updateState((s) =>
           doneChore(
@@ -1118,6 +1204,7 @@ export default function AIScreen({
           if (matchedTask) {
             const effId = getEffectiveAssignee(matchedTask, latestAfterUser.members, nowDate);
             const resolvedCost = amount >= 100 ? amount : matchedTask.cost;
+            if (maybePromptDuplicate(matchedTask.id, resolvedCost)) return false;
             usedReceipt = !!(receipt || proofImage);
             updateState((s) =>
               doneChore(
@@ -1137,6 +1224,13 @@ export default function AIScreen({
         }
         if (amount < 100) {
           updateState((s) => pushMsg(s, "assistant", data.reply!));
+          return false;
+        }
+        const matchedEventChore = matchChoreByText(
+          latestAfterUser.chores,
+          `${action.title ?? ""} ${trimmedText}`.toLowerCase(),
+        );
+        if (matchedEventChore?.mode === "event" && maybePromptDuplicate(matchedEventChore.id, amount)) {
           return false;
         }
         usedReceipt = !!(receipt || proofImage);
@@ -1177,6 +1271,7 @@ export default function AIScreen({
 
   function handleOpenBudgetAnalytics() {
     setMobileOpen(false);
+    setAnalyticsTab("budget");
     setModal("analytics");
   }
 
@@ -1186,6 +1281,19 @@ export default function AIScreen({
     const cur = getSnapshot() ?? state;
     const insight = buildBudgetInsight(cur, getEffectiveNow(isAdmin).getTime(), lang);
     updateState((s) => pushMsg(s, "assistant", insight, { card: { type: "budget_chart" } }));
+  }
+
+  function handleSendResponsibilityToChat() {
+    setMobileOpen(false);
+    setModal(null);
+    const cur = getSnapshot() ?? state;
+    const rep = buildResponsibilityReport(cur, getEffectiveNow(isAdmin).getTime(), lang);
+    const summary = tr(
+      lang,
+      `Ringkasan **Konsumsi Bertanggung Jawab (${rep.monthLabel})**: total **${formatRp(rep.totalSpend)}**, proyeksi **${formatRp(rep.projection.projectedSpend)}**, pemilahan sampah **${rep.segregatedCount}/${rep.wasteTotalCount}** (**${rep.segregationPct}%**).`,
+      `**Responsible Consumption (${rep.monthLabel})** summary: total **${formatRp(rep.totalSpend)}**, projected **${formatRp(rep.projection.projectedSpend)}**, waste segregation **${rep.segregatedCount}/${rep.wasteTotalCount}** (**${rep.segregationPct}%**).`,
+    );
+    updateState((s) => pushMsg(s, "assistant", summary, { card: { type: "responsibility" } }));
   }
 
   function handleClearChat() {
@@ -1241,7 +1349,7 @@ export default function AIScreen({
   const isOverBudget = budgetTarget > 0 && budget.total > budgetTarget;
   const budgetLabel =
     budgetTarget <= 0
-      ? tr(lang, "Belum diatur", "Not set")
+      ? tr(lang, "Tanpa batas", "No cap")
       : isOverBudget
         ? tr(lang, `Lewat ${formatRp(budget.total - budgetTarget)}`, `Over ${formatRp(budget.total - budgetTarget)}`)
         : tr(lang, `Sisa ${formatRp(budgetTarget - budget.total)}`, `Left ${formatRp(budgetTarget - budget.total)}`);
@@ -1260,6 +1368,11 @@ export default function AIScreen({
         ? "from-amber-400 to-orange-500"
         : "from-emerald-500 to-teal-500";
   const clampedPct = Math.max(0, Math.min(100, budget.pct));
+  const projectedSpend = useMemo(
+    () => computeConsumptionAnalytics(state, now, "this_month", lang).projection.projectedSpend,
+    [state, now, lang],
+  );
+  const projectedBudgetPct = budgetTarget > 0 ? Math.round((projectedSpend / budgetTarget) * 100) : null;
 
   const syncDotCls =
     syncStatus === "synced"
@@ -1301,24 +1414,60 @@ export default function AIScreen({
         </button>
       </div>
 
-      {/* Compact Secondary CTA: + Catat Aktivitas (demoted so chat composer stays the sole solid-primary action) */}
-      <div className="px-3 pb-3.5 pt-1">
+      {/* Sidebar Hero: Konsumsi (Live Mini-Donut + Remaining/Spend + Projection) */}
+      <div className="px-3 pb-2 pt-1">
         <button
           type="button"
-          className="btn btn-secondary btn-sm h-8 w-full justify-center rounded-xl text-[12.5px] font-medium"
-          disabled={state.members.length === 0 || isReadOnlyDemo}
-          onClick={() => {
-            if (isReadOnlyDemo) return;
-            setMobileOpen(false);
-            setModal("manual");
-          }}
+          data-tutorial="nav-analytics"
+          onClick={handleOpenBudgetAnalytics}
+          title={tr(
+            lang,
+            "Buka Konsumsi (Anggaran, Pembelian & Limbah, Beban Kerja)",
+            "Open Consumption (Budget, Purchases & Waste, Workload)",
+          )}
+          aria-label={tr(lang, "Buka Konsumsi", "Open Consumption")}
+          className="flex w-full cursor-pointer items-center gap-2.5 rounded-2xl border border-line bg-surface px-2.5 py-2 text-left transition-colors hover:border-[var(--line-strong)] hover:bg-surface2"
         >
-          <Plus size={14} />
-          {tr(lang, "Catat Aktivitas", "Log Activity")}
+          <BudgetChartCard state={state} now={now} size="sm" />
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center justify-between gap-2">
+              <p className="truncate text-[11.5px] font-medium text-muted">{tr(lang, "Konsumsi", "Consumption")}</p>
+              {budgetTarget > 0 && <span className="rp shrink-0 text-[11px] text-subtle">{budget.pct}%</span>}
+            </div>
+            {budgetTarget > 0 ? (
+              <>
+                <p className={`rp truncate text-[12.5px] font-semibold ${budgetTone}`}>
+                  {budgetLabel} · {tr(lang, `Proyeksi ${projectedBudgetPct ?? 0}%`, `Proj. ${projectedBudgetPct ?? 0}%`)}
+                </p>
+                <div
+                  className="mt-1.5 h-[3px] overflow-hidden rounded-full bg-surface2"
+                  role="progressbar"
+                  aria-label={tr(lang, "Persentase konsumsi terhadap batas", "Consumption percentage of cap")}
+                  aria-valuenow={clampedPct}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                >
+                  <div
+                    className={`h-full rounded-full bg-gradient-to-r ${budgetGrad}`}
+                    style={{ width: `${clampedPct}%` }}
+                  />
+                </div>
+              </>
+            ) : (
+              <>
+                <p className="rp truncate text-[12.5px] font-semibold text-fg">
+                  {formatRp(budget.total)} · {budgetLabel}
+                </p>
+                <p className="rp mt-0.5 truncate text-[11px] text-muted">
+                  {tr(lang, `Proyeksi ${formatRp(projectedSpend)}`, `Proj. ${formatRp(projectedSpend)}`)}
+                </p>
+              </>
+            )}
+          </div>
         </button>
       </div>
 
-      {/* Middle: Clean Status Kamar rows */}
+      {/* Middle: Clean Status Kamar rows + Secondary + Catat Aktivitas below list */}
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-1">
         <p className="mb-2 px-2 text-[11.5px] font-medium text-subtle">{tr(lang, "Status Kamar", "Room Status")}</p>
         <div className="flex flex-col gap-1.5">
@@ -1376,52 +1525,6 @@ export default function AIScreen({
             </div>
           </button>
 
-          {/* Single unified Budget & Analytics navigation entry (Budget | Consumption | Workload) */}
-          <button
-            type="button"
-            data-tutorial="nav-analytics"
-            onClick={handleOpenBudgetAnalytics}
-            title="Buka Budget & Analytics (Budget, Consumption, Workload)"
-            aria-label="Buka Budget & Analytics"
-            className="flex w-full cursor-pointer items-start gap-2.5 rounded-xl px-2 py-2 text-left transition-colors hover:bg-surface2"
-          >
-            <IconBadge size="sm" tone="sage">
-              <Wallet size={14} />
-            </IconBadge>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center justify-between gap-2">
-                <p className="truncate text-[12px] font-medium text-muted">Budget &amp; Analytics</p>
-                {state.room.budgetEnabled && budgetTarget > 0 && (
-                  <span className="rp shrink-0 text-[11.5px] text-subtle">{budget.pct}%</span>
-                )}
-              </div>
-              {state.room.budgetEnabled ? (
-                <>
-                  <p className={`rp truncate text-[13px] font-medium ${budgetTone}`}>{budgetLabel}</p>
-                  {budgetTarget > 0 && (
-                    <div
-                      className="mt-1.5 h-[3px] overflow-hidden rounded-full bg-surface2"
-                      role="progressbar"
-                      aria-label="Persentase pemakaian budget bulanan"
-                      aria-valuenow={clampedPct}
-                      aria-valuemin={0}
-                      aria-valuemax={100}
-                    >
-                      <div
-                        className={`h-full rounded-full bg-gradient-to-r ${budgetGrad}`}
-                        style={{ width: `${clampedPct}%` }}
-                      />
-                    </div>
-                  )}
-                </>
-              ) : (
-                <p className="truncate text-[13px] font-medium text-fg">
-                  {tr(lang, "Analisis & Beban Tugas", "Analytics & Workload")}
-                </p>
-              )}
-            </div>
-          </button>
-
           {/* Shown ONLY when at least 1 active opt-in Patungan bill exists */}
           {patunganBills.length > 0 && (
             <button
@@ -1449,6 +1552,27 @@ export default function AIScreen({
               </div>
             </button>
           )}
+
+          <button
+            type="button"
+            disabled={state.members.length === 0 || isReadOnlyDemo}
+            onClick={() => {
+              if (isReadOnlyDemo) return;
+              setMobileOpen(false);
+              setModal("manual");
+            }}
+            className="flex w-full items-center gap-2.5 rounded-xl px-2 py-2 text-left transition-colors hover:bg-surface2 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <IconBadge size="sm" tone="sage">
+              <Plus size={16} />
+            </IconBadge>
+            <div className="min-w-0 flex-1">
+              <p className="text-[12px] font-medium text-muted">{tr(lang, "Catat Aktivitas", "Log Activity")}</p>
+              <p className="truncate text-[13px] font-medium text-fg">
+                {tr(lang, "Catat manual atau unggah bukti", "Log manually or upload proof")}
+              </p>
+            </div>
+          </button>
         </div>
       </div>
 
@@ -1647,8 +1771,11 @@ export default function AIScreen({
         <BudgetAnalyticsModal
           state={state}
           now={now}
+          activeTab={analyticsTab}
+          onTabChange={setAnalyticsTab}
           onClose={() => setModal(null)}
           onSendBudgetToChat={isReadOnlyDemo ? undefined : handleSendBudgetToChat}
+          onSendResponsibilityToChat={isReadOnlyDemo ? undefined : handleSendResponsibilityToChat}
         />
       )}
       {modal === "calendar" && (

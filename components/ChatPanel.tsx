@@ -46,7 +46,7 @@ import {
   isIntervalTaskDue,
 } from "@/lib/rotation";
 import { buildWhatsAppDeepLink, formatDailyBriefingWhatsApp, formatTaskReminderWhatsApp } from "@/lib/share";
-import type { AppState, ProofMeta, VerifyReceiptResult } from "@/lib/types";
+import type { AppState, ChatCard, ProofMeta, VerifyReceiptResult } from "@/lib/types";
 
 interface SpeechRecognitionAlternativeLike {
   transcript: string;
@@ -111,6 +111,7 @@ export default function ChatPanel({
     receipt: ProofMeta | null,
     proofImage: string | null,
     ocrResult: VerifyReceiptResult | null,
+    opts?: { forceDuplicate?: boolean; skipUserPush?: boolean; choreId?: string; amount?: number },
   ) => Promise<boolean>;
   onOpenCalendar: () => void;
   onOpenSettings: () => void;
@@ -223,6 +224,24 @@ export default function ChatPanel({
     }
   }
 
+  async function handleConfirmDuplicate(card: Extract<ChatCard, { type: "duplicate_confirm" }>) {
+    if (readOnly || thinking || verifyingReceipt) return;
+    const currentReceipt = receipt;
+    const currentProof = proofImage;
+    const currentOcr = ocrResult;
+    const usedReceipt = await onSend(card.rawText ?? "", currentReceipt, currentProof, currentOcr, {
+      forceDuplicate: true,
+      skipUserPush: true,
+      choreId: card.choreId,
+      amount: card.amount,
+    });
+    if (usedReceipt) {
+      setReceipt(null);
+      setProofImage(null);
+      setOcrResult(null);
+    }
+  }
+
   async function submit(value: string) {
     if (readOnly) return;
     const v = value.trim();
@@ -272,7 +291,12 @@ export default function ChatPanel({
   const nowDate = new Date(now);
   const todayStr = getLocalDateStr(nowDate);
   const hasUserMessages = state.chatMessages.some((m) => m.senderType === "user");
-  const COMPOSER_SUGGESTIONS = ["Beli galon 20rb", "Giliran hari ini", "patungan wifi 150rb"] as const;
+  const COMPOSER_SUGGESTIONS = [
+    "Beli galon 20rb",
+    "Giliran hari ini",
+    "patungan wifi 150rb",
+    tr(lang, "Laporan konsumsi", "Responsibility report"),
+  ] as const;
   const sitrep = buildLiveSitrep(state, activeMemberId, nowDate, lang);
   const sitrepSpeaking = speakingId === "__sitrep__";
   const sitrepCopied = copiedId === "__sitrep__";
@@ -716,6 +740,7 @@ export default function ChatPanel({
                         now={now}
                         onOpenCalendar={onOpenCalendar}
                         onOpenSettings={onOpenSettings}
+                        onConfirmDuplicate={(c) => void handleConfirmDuplicate(c)}
                       />
                     )}
                   </div>

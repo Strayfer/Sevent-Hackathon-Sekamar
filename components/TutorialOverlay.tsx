@@ -12,7 +12,7 @@ import {
   getTutorialSnapshot,
   nextTutorialStep,
   prevTutorialStep,
-  skipAbsentOptionalStep,
+  runTutorialEntryAction,
   skipTutorial,
   subscribeTutorial,
 } from "@/lib/tutorial";
@@ -199,18 +199,15 @@ export default function TutorialOverlay() {
     [step, a11y.reduceMotion, getUserDraggedPos],
   );
 
-  // Recompute spotlight & placement whenever step changes; auto-skip optional steps whose target isn't mounted
+  // Execute step entryAction BEFORE measuring target; fall back cleanly to centered tooltip if target stays absent
   useEffect(() => {
     if (!tutorial.active || !step) return;
 
+    runTutorialEntryAction(step);
+
     const raf1 = window.requestAnimationFrame(() => measure(true));
-    const t1 = window.setTimeout(() => measure(true), 90);
-    const t2 = window.setTimeout(() => {
-      const found = measure(false);
-      if (!found && step.optional) {
-        skipAbsentOptionalStep(step.id);
-      }
-    }, 240);
+    const t1 = window.setTimeout(() => measure(true), 120);
+    const t2 = window.setTimeout(() => measure(false), 320);
 
     const onResizeOrScroll = () => measure(false);
     window.addEventListener("resize", onResizeOrScroll);
@@ -223,7 +220,7 @@ export default function TutorialOverlay() {
       window.removeEventListener("resize", onResizeOrScroll);
       window.removeEventListener("scroll", onResizeOrScroll, true);
     };
-  }, [tutorial.active, tutorial.stepIndex, step, measure]);
+  }, [tutorial.active, tutorial.stepIndex, tutorial.sessionId, step, measure]);
 
   // Esc still skips at every step without trapping focus or intercepting typing
   useEffect(() => {

@@ -50,6 +50,8 @@ const VALID_CARDS = new Set([
   "patungan",
   "manual_cta",
   "calendar_cta",
+  "responsibility",
+  "duplicate_confirm",
 ]);
 
 function normalizeChore(raw: Chore, memberIds: string[]): Chore {
@@ -104,6 +106,7 @@ function normalizeExpense(raw: Expense): Expense {
     receipt: raw.receipt,
     proofImageUrl: img,
     ocrSummary: typeof raw.ocrSummary === "string" && raw.ocrSummary ? raw.ocrSummary : undefined,
+    wasteSegregated: typeof raw.wasteSegregated === "boolean" ? raw.wasteSegregated : undefined,
   };
 }
 
@@ -187,12 +190,6 @@ export function normalizeRoomState(raw: unknown): AppState | null {
       : (memberIds[0] ?? "");
 
   const rawRoom = parsed.room;
-  const resolvedBudgetEnabled =
-    typeof rawRoom?.budgetEnabled === "boolean"
-      ? rawRoom.budgetEnabled
-      : typeof rawRoom?.showBudgetInSidebar === "boolean"
-        ? rawRoom.showBudgetInSidebar
-        : true;
   const resolvedRequireProof =
     typeof rawRoom?.requireTransactionProof === "boolean" ? rawRoom.requireTransactionProof : true;
 
@@ -223,7 +220,7 @@ export function normalizeRoomState(raw: unknown): AppState | null {
       reminderTime: rawRoom?.reminderTime ?? "07:00",
       requireProof: Boolean(rawRoom?.requireProof),
       requireTransactionProof: resolvedRequireProof,
-      budgetEnabled: resolvedBudgetEnabled,
+      budgetEnabled: true,
     },
     members,
     chores: Array.isArray(parsed.chores) ? parsed.chores.map((c) => normalizeChore(c, memberIds)) : [],

@@ -23,6 +23,7 @@ import SwapTurnDropdown from "./SwapTurnDropdown";
 import {
   cancelEntry,
   doneChore,
+  isWasteChoreName,
   logEntry,
   setPatunganSharePaid,
 } from "@/lib/actions";
@@ -536,8 +537,8 @@ export function SejarahModal({
     !isReadOnlyDemo && (memberRole ? memberRole === "admin" : !!activeMemberId && activeMemberId === state.adminMemberId);
   const nowDate = new Date(now);
   const totalMonth = monthTotal(state.expenses, now);
-  const catTotals = state.room.budgetEnabled ? categoryTotals(state.expenses, now) : null;
-  const nonZeroCats = catTotals ? CATEGORIES.filter((cat) => catTotals[cat] > 0) : [];
+  const catTotals = categoryTotals(state.expenses, now);
+  const nonZeroCats = CATEGORIES.filter((cat) => catTotals[cat] > 0);
   const history = [...state.expenses].reverse();
 
   async function copyForWa() {
@@ -558,7 +559,7 @@ export function SejarahModal({
             <button
               type="button"
               onClick={onOpenBudgetChart}
-              title={tr(lang, "Buka Budget & Analytics", "Open Budget & Analytics")}
+              title={tr(lang, "Buka Konsumsi", "Open Consumption")}
               className="flex w-full cursor-pointer items-center justify-between rounded-xl border border-line bg-surface2 px-3.5 py-3 text-left transition-colors hover:border-[var(--line-strong)] hover:bg-surface"
             >
               <div>
@@ -566,7 +567,7 @@ export function SejarahModal({
                   {tr(lang, "Total pengeluaran bulan ini", "Total spending this month")}
                   <span className="inline-flex items-center gap-1 rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent">
                     <PieChart size={10} />
-                    Budget &amp; Analytics
+                    {tr(lang, "Konsumsi", "Consumption")}
                   </span>
                 </p>
                 <p className="mt-0.5 text-xs text-muted">
@@ -589,7 +590,7 @@ export function SejarahModal({
             </div>
           )}
 
-          {state.room.budgetEnabled && catTotals && nonZeroCats.length > 0 && (
+          {nonZeroCats.length > 0 && (
             <div
               className="no-scrollbar -mt-1 flex gap-1.5 overflow-x-auto pb-0.5"
               aria-label={tr(lang, "Pengeluaran bulan ini per kategori", "Monthly spending by category")}
@@ -956,6 +957,7 @@ export function ChoresModal({
   const [copiedWa, setCopiedWa] = useState(false);
   const [copiedTaskId, setCopiedTaskId] = useState<string | null>(null);
   const [confirmingChore, setConfirmingChore] = useState<Chore | null>(null);
+  const [segregatedById, setSegregatedById] = useState<Record<string, boolean>>({});
   const nowDate = new Date(now);
   const todayStr = getLocalDateStr(nowDate);
   const isAdmin =
@@ -1154,17 +1156,50 @@ export function ChoresModal({
 
                     {canAct && (
                       <>
+                        {c.mode !== "shift" && !hasCost && isWasteChoreName(c.name) && (
+                          <label
+                            data-tutorial="waste-segregated"
+                            className="inline-flex cursor-pointer items-center gap-1.5 text-[11.5px] text-muted select-none"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={Boolean(segregatedById[c.id])}
+                              onChange={(e) =>
+                                setSegregatedById((prev) => ({ ...prev, [c.id]: e.target.checked }))
+                              }
+                              className="h-3.5 w-3.5 rounded accent-[var(--accent)]"
+                            />
+                            <span>{tr(lang, "Sampah terpilah (organik/anorganik)", "Waste segregated")}</span>
+                          </label>
+                        )}
                         {c.mode !== "shift" && (
                           <button
                             type="button"
                             className="btn btn-primary btn-sm h-7 rounded-full px-3 text-xs"
-                            onClick={() =>
-                              hasCost
-                                ? setConfirmingChore(c)
-                                : updateState((s) =>
-                                    doneChore(s, c.id, activeMemberId, undefined, undefined, getEffectiveNow(isAdmin), undefined, undefined, undefined, undefined, lang),
-                                  )
-                            }
+                            onClick={() => {
+                              if (hasCost) {
+                                setConfirmingChore(c);
+                              } else {
+                                const seg = Boolean(segregatedById[c.id]);
+                                setSegregatedById((prev) => ({ ...prev, [c.id]: false }));
+                                updateState((s) =>
+                                  doneChore(
+                                    s,
+                                    c.id,
+                                    activeMemberId,
+                                    undefined,
+                                    undefined,
+                                    getEffectiveNow(isAdmin),
+                                    undefined,
+                                    undefined,
+                                    undefined,
+                                    undefined,
+                                    lang,
+                                    seg,
+                                  ),
+                                );
+                              }
+                            }}
                           >
                             {hasCost ? <ImageUp size={12} /> : <Check size={12} />}
                             {hasCost ? tr(lang, "Unggah Bukti", "Upload Proof") : tr(lang, "Selesai", "Done")}

@@ -1,13 +1,19 @@
 export type TutorialScreen = "setup" | "ai";
 export type TutorialSetupTab = "tugas" | "umum" | "penghuni" | "budget";
 export type TutorialDirection = "next" | "prev";
+export type TutorialEntryAction =
+  | "open-consumption-budget"
+  | "open-consumption-resources"
+  | "open-waste-task"
+  | "open-responsibility-report"
+  | "close-modals";
 
 export interface TutorialStep {
   id: string;
   target: string | null;
   fallbackTarget?: string;
-  optional?: boolean;
   requiresPreview?: boolean;
+  entryAction?: TutorialEntryAction;
   screen: TutorialScreen;
   setupTab?: TutorialSetupTab;
   setupMode?: "ai" | "manual";
@@ -22,19 +28,17 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
   {
     id: "setup-ai-box",
     target: "setup-ai-box",
-    optional: true,
     screen: "setup",
     setupTab: "tugas",
     setupMode: "ai",
     textId:
-      "Jelaskan rencana kamarmu di sini. AI memahami bahasa sehari-hari. Variabel yang dikenali: nama tugas; jenis giliran (Piket Bergilir = selama N hari, Tugas Rutin = tiap N hari, Giliran Beli = saat habis); siapa mulai duluan (sebut nama, jika tidak giliran awal dibagi rata); nominal (20rb/100rb/1,5jt — kosong = estimasi wajar); budget bulanan; dan wajib bukti struk.",
+      "Jelaskan rencana kamarmu di sini. AI memahami bahasa sehari-hari. Variabel yang dikenali: nama tugas; jenis giliran (Piket Bergilir = selama N hari, Tugas Rutin = tiap N hari, Giliran Beli = saat habis); siapa mulai duluan (sebut nama, jika tidak giliran awal dibagi rata); nominal (20rb/100rb/1,5jt — kosong = estimasi wajar); batas konsumsi bulanan; dan wajib bukti struk.",
     textEn:
-      "Describe your room plan here. The AI understands everyday language: task names; turn type (Rotating Shift = for N days, Recurring Task = every N days, Purchase Turn = when out); who starts first (name someone, otherwise turns are split evenly); amounts (20k/100k/1.5m — blank = reasonable estimate); monthly budget; and receipt proof requirement.",
+      "Describe your room plan here. The AI understands everyday language: task names; turn type (Rotating Shift = for N days, Recurring Task = every N days, Purchase Turn = when out); who starts first (name someone, otherwise turns are split evenly); amounts (20k/100k/1.5m — blank = reasonable estimate); monthly spending cap; and receipt proof requirement.",
   },
   {
     id: "setup-ai-input",
     target: "setup-ai-input",
-    optional: true,
     screen: "setup",
     setupTab: "tugas",
     setupMode: "ai",
@@ -46,7 +50,6 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
   {
     id: "setup-preview",
     target: "setup-preview",
-    optional: true,
     requiresPreview: true,
     screen: "setup",
     setupTab: "tugas",
@@ -57,7 +60,6 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
   {
     id: "setup-mode-switch",
     target: "setup-mode-switch",
-    optional: true,
     screen: "setup",
     setupTab: "tugas",
     setupMode: "manual",
@@ -113,20 +115,21 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     target: "tab-budget",
     screen: "setup",
     setupTab: "budget",
-    textId: "Aktifkan atau nonaktifkan budget bulanan.",
-    textEn: "Enable or disable the monthly room budget.",
+    textId: "Pantau konsumsi bulanan, proyeksi pengeluaran, dan batas opsional di tab Konsumsi.",
+    textEn: "Monitor monthly consumption, spending projection, and optional cap in the Consumption tab.",
   },
   {
     id: "budget-cap",
     target: "budget-cap",
     screen: "setup",
     setupTab: "budget",
-    textId: "Tetapkan batas pengeluaran; rincian per kategori otomatis terisi.",
-    textEn: "Set a monthly spending cap; category breakdowns fill in automatically.",
+    textId: "Tetapkan batas pengeluaran opsional (0 = Tanpa batas); rincian kategori dan kejadian sumber daya terisi otomatis.",
+    textEn: "Set an optional spending cap (0 = No cap); category and resource-event breakdowns fill in automatically.",
   },
   {
     id: "chat-composer",
     target: "chat-composer",
+    entryAction: "close-modals",
     screen: "ai",
     mobileDrawer: false,
     textId:
@@ -137,6 +140,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
   {
     id: "sitrep-personal",
     target: "sitrep-personal",
+    entryAction: "close-modals",
     screen: "ai",
     mobileDrawer: false,
     textId: "Bagian atas kartu ini adalah giliranmu: tugas yang menjadi tanggung jawabmu hari ini.",
@@ -146,16 +150,25 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     id: "proof-upload",
     target: "proof-upload",
     fallbackTarget: "chat-clip",
-    optional: true,
+    entryAction: "close-modals",
     screen: "ai",
     mobileDrawer: false,
     textId: "Tugas berbayar meminta bukti. Lampirkan lewat tombol ini atau ikon klip di kolom chat.",
     textEn: "Paid tasks require proof. Attach a receipt via this button or the paperclip icon in the chat bar.",
   },
   {
+    id: "waste-segregated",
+    target: "waste-segregated",
+    entryAction: "open-waste-task",
+    screen: "ai",
+    mobileDrawer: false,
+    textId: "Centang sampah terpilah saat menyelesaikan tugas buang sampah.",
+    textEn: "Tick segregated waste when completing trash duty.",
+  },
+  {
     id: "sitrep-roommates",
     target: "sitrep-roommates",
-    optional: true,
+    entryAction: "close-modals",
     screen: "ai",
     mobileDrawer: false,
     textId: "Bagian bawah adalah giliran teman sekamar. Kamu bisa mengingatkan mereka lewat WA.",
@@ -164,6 +177,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
   {
     id: "nav-giliran",
     target: "nav-giliran",
+    entryAction: "close-modals",
     screen: "ai",
     mobileDrawer: true,
     textId: "Semua tugas kamar beserta aksi Selesai, Unggah Bukti, dan Tukar.",
@@ -172,6 +186,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
   {
     id: "nav-sejarah",
     target: "nav-sejarah",
+    entryAction: "close-modals",
     screen: "ai",
     mobileDrawer: true,
     textId: "Arsip aktivitas dan pengeluaran, lengkap dengan foto bukti.",
@@ -180,6 +195,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
   {
     id: "nav-kalender",
     target: "nav-kalender",
+    entryAction: "close-modals",
     screen: "ai",
     mobileDrawer: true,
     textId: "Proyeksi jadwal beberapa hari ke depan.",
@@ -188,14 +204,52 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
   {
     id: "nav-analytics",
     target: "nav-analytics",
+    entryAction: "close-modals",
     screen: "ai",
     mobileDrawer: true,
-    textId: "Tiga tab: ringkasan anggaran, analitik konsumsi, dan distribusi beban kerja penghuni.",
-    textEn: "Three tabs: budget overview, consumption analytics, and roommate workload distribution.",
+    textId: "Menu Konsumsi berisi tiga tab: Anggaran, Pembelian & Limbah, dan Beban Kerja penghuni.",
+    textEn: "Consumption has three tabs: Budget, Purchases & Waste, and roommate Workload.",
+  },
+  {
+    id: "consumption-projection",
+    target: "consumption-projection",
+    entryAction: "open-consumption-budget",
+    screen: "ai",
+    mobileDrawer: false,
+    textId: "Proyeksi akhir bulan memperingatkan sebelum melewati batas.",
+    textEn: "The month-end projection warns you before you overspend.",
+  },
+  {
+    id: "consumption-resources",
+    target: "consumption-resources",
+    entryAction: "open-consumption-resources",
+    screen: "ai",
+    mobileDrawer: false,
+    textId: "Jumlah kejadian konsumsi sumber daya per kategori dan per penghuni.",
+    textEn: "Resource-consumption event counts per category and per member.",
+  },
+  {
+    id: "consumption-duplicates",
+    target: "consumption-duplicates",
+    entryAction: "open-consumption-resources",
+    screen: "ai",
+    mobileDrawer: false,
+    textId: "Peringatan bila pembelian berulang tercatat lebih dari sekali dalam 7 hari.",
+    textEn: "Warns when a repeat purchase is logged more than once in 7 days.",
+  },
+  {
+    id: "responsibility-report",
+    target: "responsibility-report",
+    entryAction: "open-responsibility-report",
+    screen: "ai",
+    mobileDrawer: false,
+    textId: "Laporan konsumsi bertanggung jawab, siap dibagikan ke WhatsApp.",
+    textEn: "A responsible-consumption report, ready to share to WhatsApp.",
   },
   {
     id: "finish",
     target: null,
+    entryAction: "close-modals",
     screen: "ai",
     mobileDrawer: false,
     textId: "Selesai! Tutorial bisa diputar ulang kapan saja dari tab Umum.",
@@ -346,27 +400,18 @@ export function setTutorialPreviewReady(ready: boolean): void {
   emit();
 }
 
-/** Skip an optional step whose DOM target is not currently mounted, continuing in the active travel direction. */
-export function skipAbsentOptionalStep(expectedStepId: string): void {
-  if (!snapshot.active) return;
-  const cur = TUTORIAL_STEPS[snapshot.stepIndex];
-  if (!cur || cur.id !== expectedStepId || !cur.optional) return;
+type TutorialActionRunner = (step: TutorialStep) => void;
+let actionRunner: TutorialActionRunner | null = null;
 
-  const nextIdx = findNextStepIndex(snapshot.stepIndex, snapshot.direction, snapshot.hasPreview);
-  if (nextIdx !== null) {
-    snapshot = { ...snapshot, stepIndex: nextIdx };
-    emit();
-    return;
-  }
-  if (snapshot.direction === "prev") {
-    const forwardIdx = findNextStepIndex(snapshot.stepIndex, "next", snapshot.hasPreview);
-    if (forwardIdx !== null) {
-      snapshot = { ...snapshot, stepIndex: forwardIdx, direction: "next" };
-      emit();
-      return;
-    }
-  }
-  completeTutorial();
+export function registerTutorialActionRunner(fn: TutorialActionRunner | null): () => void {
+  actionRunner = fn;
+  return () => {
+    if (actionRunner === fn) actionRunner = null;
+  };
+}
+
+export function runTutorialEntryAction(step: TutorialStep | null): void {
+  if (step && actionRunner) actionRunner(step);
 }
 
 export function skipTutorial(): void {

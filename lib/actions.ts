@@ -390,7 +390,7 @@ export function logEntry(s: AppState, input: NewEntryInput): AppState {
   }
 
   const after = budgetSnapshot(next.expenses, next.room.budget, now);
-  if (next.room.budgetEnabled && next.room.budget > 0 && after.status !== "aman" && after.status !== before.status) {
+  if (next.room.budget > 0 && after.status !== "aman" && after.status !== before.status) {
     next = pushMsg(next, "assistant", budgetAlertText(after.pct, after.target, after.status, lang), {
       card: { type: "budget", ...after },
     });
@@ -459,6 +459,26 @@ export function cancelEntry(
   return next;
 }
 
+export function isWasteChoreName(name: string): boolean {
+  return /sampah|trash|waste/i.test(name);
+}
+
+/** Returns the most recent non-cancelled paid purchase for `choreId` up to `nowMs`. */
+export function getLastPurchase(
+  s: AppState,
+  choreId: string,
+  nowMs: number = Date.now(),
+): { paidBy: string; createdAt: number } | null {
+  let latest: { paidBy: string; createdAt: number } | null = null;
+  for (const e of s.expenses) {
+    if (e.cancelled || e.amount <= 0 || e.choreId !== choreId || e.createdAt > nowMs) continue;
+    if (!latest || e.createdAt > latest.createdAt) {
+      latest = { paidBy: e.paidBy, createdAt: e.createdAt };
+    }
+  }
+  return latest;
+}
+
 /**
  * Completes an `interval` or `event` task and broadcasts a synced summary to shared room chat.
  */
@@ -474,6 +494,7 @@ export function doneChore(
   ocrSummary?: string,
   customReply?: string,
   lang: Lang = getLang(),
+  wasteSegregated?: boolean,
 ): AppState {
   const c = s.chores.find((x) => x.id === choreId);
   if (!c) return s;
@@ -515,6 +536,7 @@ export function doneChore(
       ? tr(lang, ", bukti terlampir", ", proof attached")
       : "";
   const costDetail = cost > 0 ? ` (**${formatRp(cost)}**${proofTag})` : "";
+  const segregated = Boolean(wasteSegregated) && isWasteChoreName(c.name) ? true : undefined;
 
   if (c.mode === "interval") {
     const safeIntervalDays = clampDays(c.intervalDays, 1);
@@ -545,6 +567,7 @@ export function doneChore(
           receipt,
           proofImageUrl: proofImage,
           ocrSummary,
+          ...(segregated ? { wasteSegregated: true } : {}),
         },
       ],
     };
@@ -563,7 +586,7 @@ export function doneChore(
     });
 
     const after = budgetSnapshot(next.expenses, next.room.budget, nowMs);
-    if (next.room.budgetEnabled && next.room.budget > 0 && after.status !== "aman" && after.status !== before.status) {
+    if (next.room.budget > 0 && after.status !== "aman" && after.status !== before.status) {
       next = pushMsg(next, "assistant", budgetAlertText(after.pct, after.target, after.status, lang), {
         card: { type: "budget", ...after },
       });
@@ -594,6 +617,7 @@ export function doneChore(
         receipt,
         proofImageUrl: proofImage,
         ocrSummary,
+        ...(segregated ? { wasteSegregated: true } : {}),
       },
     ],
   };
@@ -618,7 +642,7 @@ export function doneChore(
   });
 
   const after = budgetSnapshot(next.expenses, next.room.budget, nowMs);
-  if (next.room.budgetEnabled && next.room.budget > 0 && after.status !== "aman" && after.status !== before.status) {
+  if (next.room.budget > 0 && after.status !== "aman" && after.status !== before.status) {
     next = pushMsg(next, "assistant", budgetAlertText(after.pct, after.target, after.status, lang), {
       card: { type: "budget", ...after },
     });

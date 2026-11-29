@@ -11,7 +11,8 @@ Built by **Trio Telyu-Aviv**.
 - **Conversational AI Assistant & Speech Input:** Log expenses, complete or swap turns, check schedules, toggle Away status, and query history/budget via natural chat or browser speech recognition (Groq LLM + local rule fallback).
 - **AI Receipt & QRIS Verification:** Upload receipt or QRIS photos directly in chat or task completion modals for automated verification and amount extraction, stored per room with lightbox auditability.
 - **Split Bills (*Patungan*) & Monthly History (*Sejarah*):** Optional even bill splitting with member shares, QRIS payment modals, 1-click Undo, and WhatsApp-formatted summaries.
-- **Projected Room Calendar & Budget Analytics:** Visual month calendar for completed logs and upcoming task turns, plus Budget, Consumption, and Workload distribution charts.
+- **Projected Room Calendar & Always-On Konsumsi Analytics:** Visual month calendar for completed logs and upcoming task turns, plus a live sidebar donut hero card and Konsumsi tabs (*Anggaran*, *Pembelian & Limbah*, *Beban Kerja*) with an animated pure-SVG donut (`Per Kategori` / `Per Penghuni`, respects reduced motion) and optional monthly spending cap (`0` / empty = *Tanpa batas*).
+- **SDG-12 Responsibility Layer:** End-of-month spending projection, factual purchase/refill event counts (galon, token, LPG, dll — not litres/kWh), rolling 7-day duplicate purchase prevention, organic/inorganic waste-segregation tracking, and one-click Responsible Consumption reports shareable to WhatsApp.
 - **Supabase Auth, Private Invites & Realtime Sync:** Per-account authentication, cryptographic single/multi-use room invite links, Row Level Security (RLS), and multi-device Realtime state sync.
 - **Bilingual (ID / EN) & Accessibility:** Instant Indonesian/English switching, Light/Dark themes, WCAG AAA high-contrast mode, adjustable text sizes, reduced-motion support, and read-aloud TTS.
 
@@ -25,7 +26,7 @@ Built by **Trio Telyu-Aviv**.
 
 ## Environment Variables
 
-Create a `.env.local` file in the project root:
+Copy [`.env.example`](.env.example) to `.env.local` in the project root and fill in the three keys:
 
 ```env
 NEXT_PUBLIC_SUPABASE_URL=your_supabase_project_url

@@ -17,11 +17,13 @@ import {
   Droplets,
   Eye,
   ImageUp,
+  Leaf,
   ListChecks,
   Loader2,
   Lock,
   Moon,
   OctagonAlert,
+  PieChart,
   Plus,
   RefreshCw,
   Send,
@@ -39,6 +41,7 @@ import {
   Zap,
 } from "lucide-react";
 import { Avatar, BrandMark, Logo, Modal, Toggle } from "./ui";
+import BudgetAnalyticsModal from "./BudgetAnalyticsModal";
 import RoomInvitesPanel from "./RoomInvitesPanel";
 import {
   getA11yServerSnapshot,
@@ -50,6 +53,7 @@ import {
   type TextScale,
 } from "@/lib/a11y";
 import { removeMemberFromRoom, setAway, transferAdmin } from "@/lib/actions";
+import { computeConsumptionAnalytics } from "@/lib/analytics";
 import { getCurrentAccessToken } from "@/lib/auth";
 import { CATEGORIES, budgetSnapshot, categoryTotals } from "@/lib/budget";
 import { getEffectiveNow, getOffsetDays, getServerOffsetDays, subscribeClock } from "@/lib/clock";
@@ -95,7 +99,7 @@ const TABS: { id: SettingsTab; label: string; enLabel: string; icon: React.React
   { id: "umum", label: "Umum", enLabel: "General", icon: <SlidersHorizontal size={16} /> },
   { id: "penghuni", label: "Penghuni", enLabel: "Roommates", icon: <Users size={16} /> },
   { id: "tugas", label: "Tugas & Giliran", enLabel: "Tasks & Turns", icon: <ListChecks size={16} /> },
-  { id: "budget", label: "Budget", enLabel: "Budget", icon: <Wallet size={16} /> },
+  { id: "budget", label: "Konsumsi", enLabel: "Consumption", icon: <Wallet size={16} /> },
   { id: "aksesibilitas", label: "Aksesibilitas", enLabel: "Accessibility", icon: <Accessibility size={16} /> },
 ];
 
@@ -179,6 +183,7 @@ export default function SetupScreen({
   const [deleteConfirmText, setDeleteConfirmText] = useState("");
   const [deletingRoom, setDeletingRoom] = useState(false);
   const [deleteError, setDeleteError] = useState("");
+  const [analyticsOpen, setAnalyticsOpen] = useState(false);
   const fileRefs = useRef<Record<string, HTMLInputElement | null>>({});
 
   const a11y = useSyncExternalStore(subscribeA11y, getA11ySnapshot, getA11yServerSnapshot);
@@ -309,12 +314,8 @@ export default function SetupScreen({
     updateState((s) => {
       const nextRoom = { ...s.room };
       if (typeof aiPreview.monthlyBudget === "number") {
-        if (aiPreview.monthlyBudget > 0) {
-          nextRoom.budgetEnabled = true;
-          nextRoom.budget = aiPreview.monthlyBudget;
-        } else {
-          nextRoom.budgetEnabled = false;
-        }
+        nextRoom.budgetEnabled = true;
+        nextRoom.budget = aiPreview.monthlyBudget > 0 ? aiPreview.monthlyBudget : 0;
       }
       if (typeof aiPreview.requireProof === "boolean") {
         nextRoom.requireTransactionProof = aiPreview.requireProof;
@@ -1840,182 +1841,237 @@ export default function SetupScreen({
               </section>
             )}
 
-            {/* 4. BUDGET (Master Toggle + Dedicated Editor + Status + Category Breakdown) */}
+            {/* 4. KONSUMSI (Always-On Status + Projection + Optional Cap + Category & Resource Summary) */}
             {tab === "budget" && (
-              <section className="animate-rise" aria-label={tr(lang, "Pengaturan Budget Bulanan", "Monthly Budget Settings")}>
-                <div className="border-b border-line pb-4">
-                  <h2 className="title-soft text-lg font-semibold">{tr(lang, "Budget Bulanan", "Monthly Budget")}</h2>
-                  <p className="mt-0.5 text-sm text-muted">
-                    {tr(
-                      lang,
-                      "Atur batas pengeluaran kamar bulan ini dan pantau rincian pemakaian per kategori.",
-                      "Set this month's room spending cap and track usage by category.",
-                    )}
-                  </p>
-                </div>
-
-                {/* Master Admin-only toggle at the very top of Budget tab */}
-                <div className="flex items-center justify-between gap-4 border-b border-line py-5">
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium text-fg">
-                      {tr(lang, "Aktifkan Budget Bulanan", "Enable Monthly Budget")}
-                    </p>
-                    <p className="mt-0.5 text-xs text-subtle">
+              <section className="animate-rise" aria-label={tr(lang, "Pengaturan Konsumsi Bulanan", "Monthly Consumption Settings")}>
+                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-4">
+                  <div>
+                    <h2 className="title-soft text-lg font-semibold">{tr(lang, "Konsumsi", "Consumption")}</h2>
+                    <p className="mt-0.5 text-sm text-muted">
                       {tr(
                         lang,
-                        "Matikan jika kamar tidak menggunakan fitur batas budget bulanan.",
-                        "Turn off if your room does not track a monthly budget cap.",
+                        "Pantau konsumsi kamar, proyeksi pengeluaran, dan atur batas opsional bulan ini.",
+                        "Track room consumption, spending projection, and set an optional monthly cap.",
                       )}
                     </p>
                   </div>
-                  <Toggle
-                    checked={room.budgetEnabled}
-                    disabled={!canEditRoom}
-                    label={tr(lang, "Aktifkan Budget Bulanan", "Enable Monthly Budget")}
-                    onChange={(v) => patchRoom({ budgetEnabled: v })}
-                  />
+                  <button
+                    type="button"
+                    onClick={() => setAnalyticsOpen(true)}
+                    className="btn btn-secondary btn-sm shrink-0 rounded-full px-3 text-xs"
+                  >
+                    <PieChart size={13} className="text-accent" />
+                    {tr(lang, "Buka Analitik Konsumsi", "Open Consumption Analytics")}
+                  </button>
                 </div>
 
-                {!room.budgetEnabled ? (
-                  <p
-                    data-tutorial="budget-cap"
-                    className="mt-5 rounded-2xl border border-line bg-surface2 px-4 py-4 text-sm text-muted"
-                  >
-                    {tr(
-                      lang,
-                      "Fitur budget sedang dinonaktifkan untuk kamar ini.",
-                      "Monthly budget tracking is disabled for this room.",
-                    )}
-                  </p>
-                ) : (
-                  <>
-                    {/* Live Budget Status Card */}
-                    <div className="mt-5 rounded-2xl border border-line bg-surface2 p-4">
-                      {room.budget > 0 ? (
-                        <div>
-                          <div className="flex items-center justify-between gap-2">
-                            <p className="text-xs text-subtle">
-                              {tr(lang, "Status budget bulan ini", "This month's budget status")}
+                {(() => {
+                  const consSnap = computeConsumptionAnalytics(state, now, "this_month", lang);
+                  const projSpend = consSnap.projection.projectedSpend;
+                  const projPct = room.budget > 0 ? Math.round((projSpend / room.budget) * 100) : null;
+                  const projTone =
+                    projPct === null
+                      ? "text-muted"
+                      : projPct > 100
+                        ? "text-bad"
+                        : projPct >= 80
+                          ? "text-warn"
+                          : "text-ok";
+                  return (
+                    <>
+                      {/* Always-On Status + Projection Card */}
+                      <div data-tutorial="setup-konsumsi-status" className="mt-5 rounded-2xl border border-line bg-surface2 p-4">
+                        {room.budget > 0 ? (
+                          <div>
+                            <div className="flex items-center justify-between gap-2">
+                              <p className="text-xs text-subtle">
+                                {tr(lang, "Status konsumsi bulan ini", "This month's consumption status")}
+                              </p>
+                              <span
+                                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${budgetMeta.cls}`}
+                              >
+                                <budgetMeta.Icon size={13} />
+                                {budgetMeta.label}
+                              </span>
+                            </div>
+                            <div className="mt-1.5 flex items-baseline justify-between gap-2">
+                              <p
+                                className={`rp text-xl font-semibold ${
+                                  isOverBudget ? "text-bad" : bSnap.status === "hampir" ? "text-warn" : "text-fg"
+                                }`}
+                              >
+                                {isOverBudget
+                                  ? tr(
+                                      lang,
+                                      `Lewat ${formatRp(bSnap.total - room.budget)}`,
+                                      `Over by ${formatRp(bSnap.total - room.budget)}`,
+                                    )
+                                  : tr(
+                                      lang,
+                                      `Sisa ${formatRp(room.budget - bSnap.total)}`,
+                                      `${formatRp(room.budget - bSnap.total)} left`,
+                                    )}
+                              </p>
+                              <span className="rp text-sm font-medium text-muted">
+                                {bSnap.pct}% {tr(lang, "terpakai", "used")}
+                              </span>
+                            </div>
+                            <p className="rp mt-1 text-xs text-subtle">
+                              {tr(
+                                lang,
+                                `Terpakai ${formatRp(bSnap.total)} dari ${formatRp(room.budget)}`,
+                                `Spent ${formatRp(bSnap.total)} of ${formatRp(room.budget)}`,
+                              )}
                             </p>
-                            <span
-                              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${budgetMeta.cls}`}
+                            <div
+                              className="mt-2.5 h-2 overflow-hidden rounded-full bg-surface"
+                              role="progressbar"
+                              aria-valuenow={clampedPct}
+                              aria-valuemin={0}
+                              aria-valuemax={100}
                             >
-                              <budgetMeta.Icon size={13} />
-                              {budgetMeta.label}
-                            </span>
-                          </div>
-                          <div className="mt-1.5 flex items-baseline justify-between gap-2">
-                            <p
-                              className={`rp text-xl font-semibold ${
-                                isOverBudget ? "text-bad" : bSnap.status === "hampir" ? "text-warn" : "text-fg"
-                              }`}
-                            >
-                              {isOverBudget
-                                ? tr(
-                                    lang,
-                                    `Lewat ${formatRp(bSnap.total - room.budget)}`,
-                                    `Over by ${formatRp(bSnap.total - room.budget)}`,
-                                  )
-                                : tr(
-                                    lang,
-                                    `Sisa ${formatRp(room.budget - bSnap.total)}`,
-                                    `${formatRp(room.budget - bSnap.total)} left`,
-                                  )}
+                              <div
+                                className={`h-full rounded-full bg-gradient-to-r ${budgetMeta.grad}`}
+                                style={{ width: `${clampedPct}%` }}
+                              />
+                            </div>
+                            <p className={`rp mt-2 text-xs font-medium ${projTone}`}>
+                              {tr(
+                                lang,
+                                `Proyeksi akhir bulan: ${formatRp(projSpend)} (${projPct}% dari batas)`,
+                                `End-of-month projection: ${formatRp(projSpend)} (${projPct}% of cap)`,
+                              )}
                             </p>
-                            <span className="rp text-sm font-medium text-muted">
-                              {bSnap.pct}% {tr(lang, "terpakai", "used")}
-                            </span>
                           </div>
-                          <p className="rp mt-1 text-xs text-subtle">
+                        ) : (
+                          <div>
+                            <div className="flex items-center justify-between gap-2">
+                              <p className="text-xs text-subtle">
+                                {tr(lang, "Status konsumsi bulan ini", "This month's consumption status")}
+                              </p>
+                              <span className="rounded-full bg-surface px-2.5 py-0.5 text-xs font-medium text-muted">
+                                {tr(lang, "Tanpa batas", "No cap")}
+                              </span>
+                            </div>
+                            <p className="rp mt-1 text-lg font-semibold text-fg">
+                              {tr(lang, "Terpakai bulan ini:", "Spent this month:")} {formatRp(bSnap.total)}
+                            </p>
+                            <p className="rp mt-1 text-xs text-muted">
+                              {tr(
+                                lang,
+                                `Proyeksi akhir bulan: ${formatRp(projSpend)} (${consSnap.projection.daysElapsed}/${consSnap.projection.daysInMonth} hari)`,
+                                `End-of-month projection: ${formatRp(projSpend)} (${consSnap.projection.daysElapsed}/${consSnap.projection.daysInMonth} days)`,
+                              )}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Optional Monthly Cap Editor */}
+                      <div className="divide-y divide-[var(--line)]">
+                        <div data-tutorial="budget-cap" className="py-5">
+                          <label htmlFor="budget-cap" className="block text-sm font-medium text-fg">
+                            {tr(lang, "Batas Pengeluaran Bulanan (Opsional)", "Monthly Spending Cap (Optional)")}
+                          </label>
+                          <p className="mt-0.5 text-xs text-subtle">
                             {tr(
                               lang,
-                              `Terpakai ${formatRp(bSnap.total)} dari ${formatRp(room.budget)}`,
-                              `Spent ${formatRp(bSnap.total)} of ${formatRp(room.budget)}`,
+                              "Isi 0 atau kosongkan jika kamar tidak menetapkan batas (Tanpa batas).",
+                              "Enter 0 or leave blank for no monthly cap (unlimited).",
                             )}
                           </p>
-                          <div
-                            className="mt-2.5 h-2 overflow-hidden rounded-full bg-surface"
-                            role="progressbar"
-                            aria-valuenow={clampedPct}
-                            aria-valuemin={0}
-                            aria-valuemax={100}
-                          >
-                            <div
-                              className={`h-full rounded-full bg-gradient-to-r ${budgetMeta.grad}`}
-                              style={{ width: `${clampedPct}%` }}
-                            />
-                          </div>
-                        </div>
-                      ) : (
-                        <div>
-                          <p className="text-xs text-subtle">
-                            {tr(lang, "Budget bulanan belum diatur", "Monthly budget not set yet")}
-                          </p>
-                          <p className="rp mt-0.5 text-lg font-semibold text-fg">
-                            {tr(lang, "Terpakai bulan ini:", "Spent this month:")} {formatRp(bSnap.total)}
-                          </p>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Monthly Cap Editor with explicit Save button */}
-                    <div className="divide-y divide-[var(--line)]">
-                      <div data-tutorial="budget-cap" className="py-5">
-                        <label htmlFor="budget-cap" className="block text-sm font-medium text-fg">
-                          {tr(lang, "Batas Budget Bulanan (Opsional)", "Monthly Budget Cap (Optional)")}
-                        </label>
-                        <p className="mt-0.5 text-xs text-subtle">
-                          {tr(
-                            lang,
-                            "Isi 0 atau kosongkan jika kamar tidak menggunakan batas budget bulanan.",
-                            "Enter 0 or leave blank if your room does not use a monthly budget cap.",
-                          )}
-                        </p>
-                        <div className="mt-3 flex gap-2">
-                          <div className={`input-group flex-1 ${!canEditRoom ? "opacity-70" : ""}`}>
-                            <span className="rp shrink-0 select-none text-sm font-medium text-subtle">Rp</span>
-                            <input
-                              id="budget-cap"
-                              inputMode="numeric"
+                          <div className="mt-3 flex gap-2">
+                            <div className={`input-group flex-1 ${!canEditRoom ? "opacity-70" : ""}`}>
+                              <span className="rp shrink-0 select-none text-sm font-medium text-subtle">Rp</span>
+                              <input
+                                id="budget-cap"
+                                inputMode="numeric"
+                                disabled={!canEditRoom}
+                                className="input-bare rp"
+                                value={budgetDraft ? formatRp(budgetDraft).replace("Rp ", "") : ""}
+                                placeholder={tr(lang, "0 (Tanpa batas)", "0 (No cap)")}
+                                onChange={(e) => setBudgetDraft(parseRupiahInput(e.target.value))}
+                              />
+                            </div>
+                            <button
+                              type="button"
+                              className="btn btn-primary shrink-0"
                               disabled={!canEditRoom}
-                              className="input-bare rp"
-                              value={budgetDraft ? formatRp(budgetDraft).replace("Rp ", "") : ""}
-                              placeholder="100.000"
-                              onChange={(e) => setBudgetDraft(parseRupiahInput(e.target.value))}
-                            />
+                              onClick={saveBudget}
+                            >
+                              {budgetSaved ? <Check size={14} /> : null}
+                              {budgetSaved ? tr(lang, "Tersimpan", "Saved") : tr(lang, "Simpan", "Save")}
+                            </button>
                           </div>
-                          <button
-                            type="button"
-                            className="btn btn-primary shrink-0"
-                            disabled={!canEditRoom}
-                            onClick={saveBudget}
-                          >
-                            {budgetSaved ? <Check size={14} /> : null}
-                            {budgetSaved ? tr(lang, "Tersimpan", "Saved") : tr(lang, "Simpan", "Save")}
-                          </button>
+                        </div>
+
+                        {/* 5-Category Breakdown */}
+                        <div data-tutorial="setup-konsumsi-categories" className="py-5">
+                          <p className="mb-2.5 text-sm font-medium text-fg">
+                            {tr(lang, "Rincian per Kategori (Bulan Ini)", "Breakdown by Category (This Month)")}
+                          </p>
+                          <ul className="divide-y divide-[var(--line)] rounded-xl border border-line bg-surface px-3.5">
+                            {CATEGORIES.map((cat) => (
+                              <li key={cat} className="flex items-center justify-between py-2.5 text-[13.5px]">
+                                <span className="flex items-center gap-2 text-muted">
+                                  {CAT_ICON[cat]}
+                                  {categoryLabel(cat, lang)}
+                                </span>
+                                <span className="rp font-medium text-fg">{formatRp(catTotals[cat])}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+
+                        {/* Compact Purchases & Waste Events + Segregation Summary */}
+                        <div data-tutorial="setup-konsumsi-resources" className="py-5">
+                          <p className="mb-1 text-sm font-medium text-fg">
+                            {tr(lang, "Pembelian & Limbah", "Purchases & Waste")}
+                          </p>
+                          <p className="mb-2 text-xs text-subtle">
+                            {tr(
+                              lang,
+                              "Menghitung jumlah pembelian/isi ulang (galon, token, LPG, dll), bukan liter/kWh.",
+                              "Counts purchase/refill events (water gallons, tokens, LPG, etc.), not litres/kWh.",
+                            )}
+                          </p>
+                          <div className="rounded-xl border border-line bg-surface p-3.5 text-xs">
+                            {consSnap.resourceEvents.length > 0 ? (
+                              <div className="flex flex-wrap gap-1.5">
+                                {consSnap.resourceEvents.map((ev) => (
+                                  <span
+                                    key={ev.id}
+                                    className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface2 px-2.5 py-1 text-[11.5px] text-fg"
+                                  >
+                                    <span className="h-2 w-2 rounded-full" style={{ backgroundColor: ev.hex }} />
+                                    <span>{lang === "en" ? ev.label : ev.idLabel}:</span>
+                                    <strong className="rp">
+                                      {ev.count}× {tr(lang, "kejadian", ev.count === 1 ? "event" : "events")}
+                                    </strong>
+                                  </span>
+                                ))}
+                              </div>
+                            ) : (
+                              <p className="text-muted">
+                                {tr(lang, "Belum ada kejadian konsumsi tercatat bulan ini.", "No resource events logged this month.")}
+                              </p>
+                            )}
+                            <p className="mt-2.5 flex items-center gap-1.5 border-t border-line pt-2 font-medium text-fg">
+                              <Leaf size={13} className="shrink-0 text-ok" />
+                              <span>
+                                {tr(
+                                  lang,
+                                  `${consSnap.segregatedCount} pembuangan terpilah (${consSnap.segregationPct}%)`,
+                                  `${consSnap.segregatedCount} segregated waste disposals (${consSnap.segregationPct}%)`,
+                                )}
+                              </span>
+                            </p>
+                          </div>
                         </div>
                       </div>
-
-                      {/* 5-Category Breakdown */}
-                      <div className="py-5">
-                        <p className="mb-2.5 text-sm font-medium text-fg">
-                          {tr(lang, "Rincian per Kategori (Bulan Ini)", "Breakdown by Category (This Month)")}
-                        </p>
-                        <ul className="divide-y divide-[var(--line)] rounded-xl border border-line bg-surface px-3.5">
-                          {CATEGORIES.map((cat) => (
-                            <li key={cat} className="flex items-center justify-between py-2.5 text-[13.5px]">
-                              <span className="flex items-center gap-2 text-muted">
-                                {CAT_ICON[cat]}
-                                {categoryLabel(cat, lang)}
-                              </span>
-                              <span className="rp font-medium text-fg">{formatRp(catTotals[cat])}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    </div>
-                  </>
-                )}
+                    </>
+                  );
+                })()}
               </section>
             )}
 
@@ -2213,6 +2269,14 @@ export default function SetupScreen({
             </div>
           </form>
         </Modal>
+      )}
+      {analyticsOpen && (
+        <BudgetAnalyticsModal
+          state={state}
+          now={now}
+          initialTab="consumption"
+          onClose={() => setAnalyticsOpen(false)}
+        />
       )}
     </div>
   );

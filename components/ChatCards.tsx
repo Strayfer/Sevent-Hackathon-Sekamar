@@ -1,13 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import {
+  AlertTriangle,
   CalendarDays,
   Check,
   Copy,
   FastForward,
   Image as ImageIcon,
   ImageUp,
+  Leaf,
   ListChecks,
   MessageCircle,
   PieChart,
@@ -15,11 +17,14 @@ import {
   QrCode,
   SlidersHorizontal,
   Undo2,
+  X,
 } from "lucide-react";
 import { ChoreIcon, IconBadge } from "./ui";
 import { ConfirmPaidChoreModal, ManualModal, PatunganPayModal } from "./Modals";
 import { ProofLightbox, formatProofTimestamp } from "./ProofUI";
+import { getA11yServerSnapshot, getA11ySnapshot, subscribeA11y } from "@/lib/a11y";
 import { CATEGORIES, budgetSnapshot, categoryTotals, currentMonthExpenses } from "@/lib/budget";
+import { buildResponsibilityReport, buildResponsibilityWaText } from "@/lib/analytics";
 import { getEffectiveNow, getOffsetDays, setOffsetDays } from "@/lib/clock";
 import { categoryLabel, tr, useLang } from "@/lib/i18n";
 import {
@@ -36,7 +41,7 @@ import {
   turnLabel,
 } from "@/lib/rotation";
 import { formatRp, shortHash } from "@/lib/format";
-import { cancelEntry, doneChore, setPatunganSharePaid } from "@/lib/actions";
+import { cancelEntry, doneChore, isWasteChoreName, pushMsg, setPatunganSharePaid } from "@/lib/actions";
 import { memberChartHex, memberNameColorClass } from "@/lib/memberColors";
 import { activePatunganBills } from "@/lib/patungan";
 import { buildWhatsAppDeepLink, formatDailyBriefingWhatsApp } from "@/lib/share";
@@ -63,17 +68,20 @@ interface DonutSlice {
   textCls?: string;
 }
 
-/** Pure-SVG interactive Donut/Pie Chart card with Per Kategori | Per Penghuni toggle. */
+/** Pure-SVG animated interactive Donut Chart card with Per Kategori | Per Penghuni toggle (`size="sm"` for sidebar hero). */
 export function BudgetChartCard({
   state,
   now,
   embedded = false,
+  size = "md",
 }: {
   state: AppState;
   now: number;
   embedded?: boolean;
+  size?: "sm" | "md";
 }) {
   const lang = useLang();
+  const a11y = useSyncExternalStore(subscribeA11y, getA11ySnapshot, getA11yServerSnapshot);
   const [mode, setMode] = useState<"kategori" | "penghuni">("kategori");
   const [activeId, setActiveId] = useState<string | null>(null);
 
@@ -128,6 +136,45 @@ export function BudgetChartCard({
     return acc;
   }, []);
 
+  const arcTransition = a11y.reduceMotion
+    ? ""
+    : "transition-[stroke-dasharray,stroke-dashoffset,stroke-width,opacity] duration-500 ease-out";
+
+  if (size === "sm") {
+    return (
+      <div className="relative h-10 w-10 shrink-0" aria-hidden="true">
+        <svg viewBox="0 0 160 160" className="h-full w-full -rotate-90">
+          <circle
+            cx="80"
+            cy="80"
+            r={radius}
+            fill="none"
+            stroke={total <= 0 ? "var(--line-strong)" : "var(--surface2)"}
+            strokeWidth="26"
+          />
+          {segments.map((seg) => {
+            const gap = segments.length > 1 ? 2.5 : 0;
+            const visibleLen = Math.max(0.5, seg.dashLen - gap);
+            return (
+              <circle
+                key={seg.id}
+                cx="80"
+                cy="80"
+                r={radius}
+                fill="none"
+                stroke={seg.hex}
+                strokeWidth="26"
+                strokeDasharray={`${visibleLen} ${circumference}`}
+                strokeDashoffset={-seg.offset}
+                className={arcTransition}
+              />
+            );
+          })}
+        </svg>
+      </div>
+    );
+  }
+
   const barGrad =
     bSnap.status === "lewat"
       ? "from-rose-500 to-red-600"
@@ -141,7 +188,7 @@ export function BudgetChartCard({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 text-xs font-semibold text-fg">
           <PieChart size={14} className="text-accent" />
-          <span>{tr(lang, "Grafik Pengeluaran Bulan Ini", "Monthly Spending Chart")}</span>
+          <span>{tr(lang, "Grafik Pengeluaran", "Spending Chart")}</span>
         </div>
         <div
           className="inline-flex rounded-lg border border-line bg-surface2 p-0.5"
@@ -206,16 +253,39 @@ export function BudgetChartCard({
         </div>
       )}
 
-      {/* Donut Chart + Legend OR Clean Empty State */}
+      {/* Donut Chart + Legend OR Muted Empty Ring */}
       {total <= 0 ? (
-        <div className="mt-3 rounded-xl border border-dashed border-line bg-surface2/60 px-4 py-4 text-center">
+        <div className="mt-3.5 flex flex-col items-center gap-3 py-2 text-center sm:flex-row sm:text-left">
+          <div className="relative h-32 w-32 shrink-0">
+            <svg
+              viewBox="0 0 160 160"
+              className="h-full w-full -rotate-90"
+              role="img"
+              aria-label={tr(lang, "Diagram donat pengeluaran kosong", "Empty spending donut chart")}
+            >
+              <circle cx="80" cy="80" r={radius} fill="none" stroke="var(--surface2)" strokeWidth="22" />
+              <circle
+                cx="80"
+                cy="80"
+                r={radius}
+                fill="none"
+                stroke="var(--line)"
+                strokeWidth="22"
+                strokeDasharray={`${circumference * 0.25} 0`}
+              />
+            </svg>
+            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-3 text-center">
+              <span className="text-[10px] font-medium text-subtle">{tr(lang, "Total", "Total")}</span>
+              <span className="rp text-xs font-semibold text-muted">{formatRp(0)}</span>
+            </div>
+          </div>
           <p className="text-xs text-muted">
             {tr(lang, "Grafik terisi setelah transaksi pertama.", "Chart populates after the first transaction.")}
           </p>
         </div>
       ) : (
         <div className="mt-3.5 flex flex-col items-center gap-4 sm:flex-row sm:items-center">
-          {/* Pure-SVG Interactive Donut */}
+          {/* Pure-SVG Animated Interactive Donut */}
           <div className="relative h-40 w-40 shrink-0">
             <svg
               viewBox="0 0 160 160"
@@ -248,7 +318,7 @@ export function BudgetChartCard({
                     strokeDasharray={`${visibleLen} ${circumference}`}
                     strokeDashoffset={-seg.offset}
                     opacity={dimmed ? 0.35 : 1}
-                    className="cursor-pointer transition-all duration-200"
+                    className={`cursor-pointer ${arcTransition}`}
                     onMouseEnter={() => setActiveId(seg.id)}
                     onMouseLeave={() => setActiveId(null)}
                     onClick={() => setActiveId((cur) => (cur === seg.id ? null : seg.id))}
@@ -329,12 +399,14 @@ export function ChoreActionButtons({
 }) {
   const lang = useLang();
   const [confirming, setConfirming] = useState(false);
+  const [wasteSegregated, setWasteSegregated] = useState(false);
   const effId = getEffectiveAssignee(chore, state.members, nowDate);
   const isMine = !!effId && effId === activeMemberId;
   const todayStr = getLocalDateStr(nowDate);
   const dueInterval = chore.mode === "interval" && isIntervalTaskDue(chore, todayStr);
   const primaryBtn = isMine && (chore.mode === "event" || dueInterval);
   const hasCost = (chore.cost ?? 0) > 0;
+  const showWasteToggle = !hasCost && isWasteChoreName(chore.name);
 
   const isAdmin =
     !readOnly && (memberRole ? memberRole === "admin" : !!activeMemberId && activeMemberId === state.adminMemberId);
@@ -344,19 +416,50 @@ export function ChoreActionButtons({
 
   return (
     <>
-      <div className="flex shrink-0 items-center gap-1.5">
+      <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+        {showWasteToggle && (
+          <label
+            data-tutorial="waste-segregated"
+            className="inline-flex cursor-pointer items-center gap-1.5 text-[11.5px] text-muted select-none"
+          >
+            <input
+              type="checkbox"
+              checked={wasteSegregated}
+              onChange={(e) => setWasteSegregated(e.target.checked)}
+              className="h-3.5 w-3.5 rounded accent-[var(--accent)]"
+            />
+            <span>{tr(lang, "Sampah terpilah (organik/anorganik)", "Waste segregated")}</span>
+          </label>
+        )}
         <button
           type="button"
           data-tutorial={hasCost ? "proof-upload" : undefined}
           className={`btn btn-sm h-8 text-[12.5px] ${primaryBtn ? "btn-primary" : "btn-secondary"}`}
           disabled={!effId}
-          onClick={() =>
-            hasCost
-              ? setConfirming(true)
-              : updateState((s) =>
-                  doneChore(s, chore.id, activeMemberId, undefined, undefined, getEffectiveNow(isAdmin), undefined, undefined, undefined, undefined, lang),
-                )
-          }
+          onClick={() => {
+            if (hasCost) {
+              setConfirming(true);
+            } else {
+              const seg = showWasteToggle ? wasteSegregated : undefined;
+              setWasteSegregated(false);
+              updateState((s) =>
+                doneChore(
+                  s,
+                  chore.id,
+                  activeMemberId,
+                  undefined,
+                  undefined,
+                  getEffectiveNow(isAdmin),
+                  undefined,
+                  undefined,
+                  undefined,
+                  undefined,
+                  lang,
+                  seg,
+                ),
+              );
+            }
+          }}
           aria-label={
             hasCost
               ? tr(lang, `Unggah bukti untuk ${chore.name}`, `Upload proof for ${chore.name}`)
@@ -390,6 +493,7 @@ export default function ChatCardView({
   now,
   onOpenCalendar,
   onOpenSettings,
+  onConfirmDuplicate,
 }: {
   card: ChatCard;
   state: AppState;
@@ -399,8 +503,11 @@ export default function ChatCardView({
   now: number;
   onOpenCalendar?: () => void;
   onOpenSettings?: () => void;
+  onConfirmDuplicate?: (card: Extract<ChatCard, { type: "duplicate_confirm" }>) => void;
 }) {
   const lang = useLang();
+  const [actedDup, setActedDup] = useState(false);
+  const [copiedResp, setCopiedResp] = useState(false);
   const [paying, setPaying] = useState<{ bill: Expense; share: PatunganShare } | null>(null);
   const [manual, setManual] = useState(false);
   const [copiedSummary, setCopiedSummary] = useState(false);
@@ -554,7 +661,18 @@ export default function ChatCardView({
   }
 
   if (card.type === "budget") {
-    if (card.target <= 0) return null;
+    if (card.target <= 0) {
+      return (
+        <div className="mt-3 flex items-center justify-between gap-2 border-t border-line pt-3 text-[12.5px]">
+          <span className="rp text-muted">
+            <strong className="font-medium text-fg">{formatRp(card.total)}</strong> / {tr(lang, "Tanpa batas", "No cap")}
+          </span>
+          <span className="rounded-full bg-surface2 px-2 py-0.5 text-[11px] font-medium text-muted">
+            {tr(lang, "Tanpa batas", "No cap")}
+          </span>
+        </div>
+      );
+    }
     const clampedPct = Math.max(0, Math.min(100, card.pct));
     const grad =
       card.status === "lewat"
@@ -939,6 +1057,196 @@ export default function ChatCardView({
           />
         )}
       </>
+    );
+  }
+
+  if (card.type === "responsibility") {
+    const report = buildResponsibilityReport(state, now, lang);
+    const waText = buildResponsibilityWaText(report, lang);
+    const waHref = buildWhatsAppDeepLink(waText);
+    const projPct =
+      report.budgetTarget > 0 ? Math.round((report.projection.projectedSpend / report.budgetTarget) * 100) : null;
+    const projCls =
+      projPct === null
+        ? "text-fg"
+        : projPct > 100
+          ? "text-bad"
+          : projPct >= 80
+            ? "text-warn"
+            : "text-ok";
+
+    return (
+      <div className="mt-3 space-y-2.5 border-t border-line pt-3 text-[13px]">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 font-semibold text-fg">
+            <Leaf size={14} className="text-ok" />
+            <span>{tr(lang, "Laporan Konsumsi Bertanggung Jawab", "Responsible Consumption Report")}</span>
+          </div>
+          <span className="rounded-full bg-surface2 px-2 py-0.5 text-[11px] font-medium text-muted">
+            {report.monthLabel}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2 rounded-xl border border-line bg-surface2/50 p-2.5 text-[12px]">
+          <div>
+            <p className="text-subtle">{tr(lang, "Total Belanja", "Total Spend")}</p>
+            <p className="rp font-semibold text-fg">
+              {formatRp(report.totalSpend)}{" "}
+              <span className="font-normal text-muted">({report.purchaseCount}×)</span>
+            </p>
+          </div>
+          <div>
+            <p className="text-subtle">{tr(lang, "Proyeksi Akhir Bulan", "EOM Projection")}</p>
+            <p className={`rp font-semibold ${projCls}`}>
+              {formatRp(report.projection.projectedSpend)}
+              {projPct !== null ? ` (${projPct}%)` : ""}
+            </p>
+          </div>
+          {report.topCategory && (
+            <div>
+              <p className="text-subtle">{tr(lang, "Kategori Terbesar", "Top Category")}</p>
+              <p className="font-medium text-fg">
+                {lang === "en" ? report.topCategory.label : report.topCategory.idLabel} · {report.topCategory.spendPct}%
+              </p>
+            </div>
+          )}
+          <div>
+            <p className="text-subtle">{tr(lang, "Sampah Terpilah", "Waste Segregated")}</p>
+            <p className="font-medium text-fg">
+              {report.segregatedCount}/{report.wasteTotalCount} ({report.segregationPct}%)
+            </p>
+          </div>
+        </div>
+
+        {report.resourceEvents.length > 0 && (
+          <div>
+            <p className="mb-1 text-[11.5px] font-medium text-muted">
+              {tr(lang, "Kejadian Konsumsi (pembelian/isi ulang)", "Resource Events (purchase/refill count)")}
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {report.resourceEvents.slice(0, 5).map((ev) => (
+                <span
+                  key={ev.id}
+                  className="inline-flex items-center gap-1 rounded-full border border-line bg-surface px-2 py-0.5 text-[11.5px] text-fg"
+                >
+                  <span className="h-2 w-2 rounded-full" style={{ backgroundColor: ev.hex }} />
+                  <span>{lang === "en" ? ev.label : ev.idLabel}:</span>
+                  <strong className="rp">{ev.count}×</strong>
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {report.duplicateFlags.length > 0 && (
+          <div className="space-y-1 rounded-xl border border-amber-500/30 bg-warn-soft px-2.5 py-2 text-[12px] text-warn">
+            {report.duplicateFlags.map((dup) => (
+              <p key={dup.choreId ?? dup.choreName} className="flex items-center gap-1.5">
+                <AlertTriangle size={12} className="shrink-0" />
+                <span>
+                  {dup.choreName}: {dup.count}× {tr(lang, "dalam 7 hari", "in 7d")} ({formatRp(dup.totalSpend)})
+                </span>
+              </p>
+            ))}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+          <a
+            href={waHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex h-8 items-center gap-1.5 rounded-full border border-emerald-600/30 bg-emerald-50 px-3 text-xs font-medium text-emerald-700 transition-colors hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-400 dark:hover:bg-emerald-500/20"
+          >
+            <MessageCircle size={13} />
+            {tr(lang, "Kirim ke WA", "Send to WA")}
+          </a>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm h-8 rounded-full px-3 text-xs"
+            onClick={() => {
+              void navigator.clipboard?.writeText(waText);
+              setCopiedResp(true);
+              setTimeout(() => setCopiedResp(false), 1800);
+            }}
+          >
+            {copiedResp ? <Check size={12} className="text-ok" /> : <Copy size={12} />}
+            {copiedResp ? tr(lang, "Tersalin", "Copied") : tr(lang, "Salin", "Copy")}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (card.type === "duplicate_confirm") {
+    return (
+      <div className="mt-3 rounded-xl border border-amber-500/35 bg-warn-soft/60 p-3 text-[13px]">
+        <div className="flex items-start gap-2 text-warn">
+          <AlertTriangle size={15} className="mt-0.5 shrink-0" />
+          <p className="font-medium">
+            {tr(
+              lang,
+              `Baru dibeli ${card.daysAgo} hari lalu oleh ${card.lastPaidByName} — yakin beli lagi?`,
+              `Purchased ${card.daysAgo} ${card.daysAgo === 1 ? "day" : "days"} ago by ${card.lastPaidByName} — log anyway?`,
+            )}
+          </p>
+        </div>
+        <div className="mt-2.5 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={readOnly || actedDup}
+            className="btn btn-primary btn-sm h-8 text-[12.5px]"
+            onClick={() => {
+              setActedDup(true);
+              if (onConfirmDuplicate) {
+                onConfirmDuplicate(card);
+              } else {
+                updateState((s) =>
+                  doneChore(
+                    s,
+                    card.choreId,
+                    activeMemberId,
+                    undefined,
+                    undefined,
+                    nowDate,
+                    card.amount,
+                    undefined,
+                    undefined,
+                    undefined,
+                    lang,
+                    card.wasteSegregated,
+                  ),
+                );
+              }
+            }}
+          >
+            <Check size={13} />
+            {tr(lang, "Tetap catat", "Log anyway")}
+          </button>
+          <button
+            type="button"
+            disabled={readOnly || actedDup}
+            className="btn btn-secondary btn-sm h-8 text-[12.5px]"
+            onClick={() => {
+              setActedDup(true);
+              updateState((s) =>
+                pushMsg(
+                  s,
+                  "assistant",
+                  tr(
+                    lang,
+                    `Dibatalkan — pembelian **${card.choreName}** tidak dicatat.`,
+                    `Cancelled — **${card.choreName}** purchase was not logged.`,
+                  ),
+                ),
+              );
+            }}
+          >
+            <X size={13} />
+            {tr(lang, "Batal", "Cancel")}
+          </button>
+        </div>
+      </div>
     );
   }
 

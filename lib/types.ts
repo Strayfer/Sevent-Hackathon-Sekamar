@@ -117,6 +117,7 @@ export interface Expense {
   proofImageUrl?: string; // compressed JPEG base64 data URL (~40–80 KB)
   proofImage?: string; // legacy alias hydrated into proofImageUrl
   ocrSummary?: string;
+  wasteSegregated?: boolean;
 }
 
 export interface ReminderItem {
@@ -139,7 +140,18 @@ export type ChatCard =
   | { type: "sejarah" }
   | { type: "patungan"; billId?: string }
   | { type: "manual_cta" }
-  | { type: "calendar_cta" };
+  | { type: "calendar_cta" }
+  | { type: "responsibility" }
+  | {
+      type: "duplicate_confirm";
+      choreId: string;
+      choreName: string;
+      lastPaidByName: string;
+      daysAgo: number;
+      amount?: number;
+      wasteSegregated?: boolean;
+      rawText?: string;
+    };
 
 export type InlineChatCardType =
   | "chores"
@@ -148,7 +160,9 @@ export type InlineChatCardType =
   | "budget"
   | "budget_chart"
   | "calendar_cta"
-  | "manual_cta";
+  | "manual_cta"
+  | "responsibility"
+  | "duplicate_confirm";
 
 /** Shared synced room chat message (persisted inside RoomState). */
 export interface ChatMessage {

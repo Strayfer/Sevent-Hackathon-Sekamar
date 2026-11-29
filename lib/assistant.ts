@@ -1,4 +1,5 @@
-import { buildLiveSitrep, doneChore, logEntry, pushMsg, setAway, swapChore } from "./actions";
+import { buildLiveSitrep, doneChore, getLastPurchase, logEntry, pushMsg, setAway, swapChore } from "./actions";
+import { buildResponsibilityReport } from "./analytics";
 import { budgetSnapshot, currentMonthExpenses, monthTotal } from "./budget";
 import { formatRp } from "./format";
 import { type Lang, getLang, tr } from "./i18nCore";
@@ -68,7 +69,7 @@ const STOP_WORDS = new Set([
   "bought",
 ]);
 
-function matchChoreByText(chores: Chore[], lower: string): Chore | null {
+export function matchChoreByText(chores: Chore[], lower: string): Chore | null {
   for (const c of chores) {
     const cname = c.name.toLowerCase();
     if (lower.includes(cname)) return c;
@@ -76,6 +77,56 @@ function matchChoreByText(chores: Chore[], lower: string): Chore | null {
     if (words.some((w) => lower.includes(w))) return c;
   }
   return null;
+}
+
+export interface DuplicateConfirmMatch {
+  chore: Chore;
+  lastPaidByName: string;
+  daysAgo: number;
+}
+
+/** Checks if `choreId` is an `event` chore already purchased within the rolling 7-day window. */
+export function checkRollingDuplicatePurchase(
+  s: AppState,
+  choreId: string | undefined,
+  nowMs: number,
+  lang: Lang = getLang(),
+): DuplicateConfirmMatch | null {
+  if (!choreId) return null;
+  const chore = s.chores.find((c) => c.id === choreId);
+  if (!chore || chore.mode !== "event") return null;
+  const last = getLastPurchase(s, chore.id, nowMs);
+  if (!last || nowMs - last.createdAt > 7 * 86_400_000) return null;
+  const daysAgo = Math.max(0, Math.floor((nowMs - last.createdAt) / 86_400_000));
+  const lastPaidByName = s.members.find((m) => m.id === last.paidBy)?.name ?? tr(lang, "Penghuni", "Roommate");
+  return { chore, lastPaidByName, daysAgo };
+}
+
+export function buildDuplicateConfirmReply(
+  dup: DuplicateConfirmMatch,
+  amount: number | undefined,
+  rawText: string | undefined,
+  lang: Lang = getLang(),
+  wasteSegregated?: boolean,
+) {
+  const reply = tr(
+    lang,
+    `Baru dibeli ${dup.daysAgo} hari lalu oleh **${dup.lastPaidByName}** — yakin beli **${dup.chore.name}** lagi?`,
+    `Purchased ${dup.daysAgo} ${dup.daysAgo === 1 ? "day" : "days"} ago by **${dup.lastPaidByName}** — buy **${dup.chore.name}** again?`,
+  );
+  return {
+    reply,
+    card: {
+      type: "duplicate_confirm" as const,
+      choreId: dup.chore.id,
+      choreName: dup.chore.name,
+      lastPaidByName: dup.lastPaidByName,
+      daysAgo: dup.daysAgo,
+      amount,
+      wasteSegregated,
+      rawText,
+    },
+  };
 }
 
 /**
@@ -92,6 +143,7 @@ export function respond(
   ocrResult?: VerifyReceiptResult | null,
   skipUserPush = false,
   lang: Lang = getLang(),
+  forceDuplicate = false,
 ): { state: AppState; usedReceipt: boolean } {
   const text = input.trim();
   const t = text.toLowerCase();
@@ -154,6 +206,24 @@ export function respond(
           "Type the item and amount right here, e.g. `Bought water 20k` or `Electricity token 100k`. For optional split bills like WiFi, use the form below.",
         ),
         { card: { type: "manual_cta" } },
+      ),
+      usedReceipt: false,
+    };
+  }
+
+  // Responsible consumption / SDG-12 report intent
+  if (/laporan|tanggung jawab|sdg|konsumsi bertanggung|responsibility/.test(t)) {
+    const rep = buildResponsibilityReport(s, now, lang);
+    return {
+      state: pushMsg(
+        s,
+        "assistant",
+        tr(
+          lang,
+          `Berikut ringkasan **Konsumsi Bertanggung Jawab (${rep.monthLabel})**: total **${formatRp(rep.totalSpend)}** (${rep.purchaseCount} pembelian), pemilahan sampah **${rep.segregatedCount}/${rep.wasteTotalCount}** (**${rep.segregationPct}%**).`,
+          `Here is the **Responsible Consumption (${rep.monthLabel})** summary: total **${formatRp(rep.totalSpend)}** (${rep.purchaseCount} purchases), waste segregation **${rep.segregatedCount}/${rep.wasteTotalCount}** (**${rep.segregationPct}%**).`,
+        ),
+        { card: { type: "responsibility" } },
       ),
       usedReceipt: false,
     };
@@ -321,6 +391,16 @@ export function respond(
       }
       const mentionedMember = isAdmin ? s.members.find((m) => t.includes(m.name.toLowerCase())) : undefined;
       const actorId = mentionedMember?.id ?? effId ?? me.id;
+      if (!forceDuplicate && named.mode === "event") {
+        const dup = checkRollingDuplicatePurchase(s, named.id, now, lang);
+        if (dup) {
+          const payload = buildDuplicateConfirmReply(dup, ocrResult?.amount ?? named.cost, text, lang);
+          return {
+            state: pushMsg(s, "assistant", payload.reply, { card: payload.card }),
+            usedReceipt: false,
+          };
+        }
+      }
       return {
         state: doneChore(
           s,
@@ -377,6 +457,16 @@ export function respond(
           ),
           usedReceipt: false,
         };
+      }
+      if (!forceDuplicate && mine.mode === "event") {
+        const dup = checkRollingDuplicatePurchase(s, mine.id, now, lang);
+        if (dup) {
+          const payload = buildDuplicateConfirmReply(dup, ocrResult?.amount ?? mine.cost, text, lang);
+          return {
+            state: pushMsg(s, "assistant", payload.reply, { card: payload.card }),
+            usedReceipt: false,
+          };
+        }
       }
       return {
         state: doneChore(
@@ -504,49 +594,35 @@ export function respond(
     return { state: pushMsg(s, "assistant", reply, { card: { type: "patungan" } }), usedReceipt: false };
   }
 
-  if (/anggaran|budget/.test(t) && !parseAmount(text)) {
+  if (/konsumsi|anggaran|budget/.test(t) && !parseAmount(text)) {
     const b = budgetSnapshot(s.expenses, s.room.budget, now);
-    if (!s.room.budgetEnabled) {
-      return {
-        state: pushMsg(
-          s,
-          "assistant",
-          tr(
-            lang,
-            `Fitur budget bulanan sedang dinonaktifkan untuk kamar ini. Total pengeluaran tercatat bulan ini sebesar **${formatRp(b.total)}**.`,
-            `Monthly budget tracking is turned off for this room. Total recorded spending this month is **${formatRp(b.total)}**.`,
-          ),
-        ),
-        usedReceipt: false,
-      };
-    }
     const rem = s.room.budget - b.total;
     const reply =
       s.room.budget <= 0
         ? tr(
             lang,
-            `Total pengeluaran kamar bulan ini sebesar **${formatRp(b.total)}**. Batas budget bulanan belum diatur di **Pengaturan**.`,
-            `Total room spending this month is **${formatRp(b.total)}**. Monthly budget cap has not been set in **Settings**.`,
+            `Total konsumsi bulan ini sebesar **${formatRp(b.total)}** (**Tanpa batas**).`,
+            `Total consumption this month is **${formatRp(b.total)}** (**No cap**).`,
           )
         : rem < 0
           ? tr(
               lang,
-              `Pengeluaran bulan ini mencapai **${formatRp(b.total)}** (**${b.pct}%** · **Lewat ${formatRp(Math.abs(rem))}** dari **${formatRp(b.target)}**).`,
-              `This month's spending reached **${formatRp(b.total)}** (**${b.pct}%** · **Over by ${formatRp(Math.abs(rem))}** of **${formatRp(b.target)}**).`,
+              `Konsumsi bulan ini mencapai **${formatRp(b.total)}** (**${b.pct}%** · **Lewat ${formatRp(Math.abs(rem))}** dari **${formatRp(b.target)}**).`,
+              `This month's consumption reached **${formatRp(b.total)}** (**${b.pct}%** · **Over by ${formatRp(Math.abs(rem))}** of **${formatRp(b.target)}**).`,
             )
           : b.status === "hampir"
             ? tr(
                 lang,
-                `Budget bulan ini sudah terpakai **${b.pct}%** (**Hampir penuh**). Sisa budget **${formatRp(rem)}** dari **${formatRp(b.target)}**.`,
+                `Anggaran bulan ini sudah terpakai **${b.pct}%** (**Hampir penuh**). Sisa **${formatRp(rem)}** dari **${formatRp(b.target)}**.`,
                 `This month's budget is **${b.pct}%** used (**Almost full**). **${formatRp(rem)}** left of **${formatRp(b.target)}**.`,
               )
             : tr(
                 lang,
-                `Budget bulan ini masih **Aman** di **${b.pct}%**, sisa **${formatRp(rem)}** dari **${formatRp(b.target)}**.`,
+                `Anggaran bulan ini masih **Aman** di **${b.pct}%**, sisa **${formatRp(rem)}** dari **${formatRp(b.target)}**.`,
                 `This month's budget is **On track** at **${b.pct}%**, **${formatRp(rem)}** left of **${formatRp(b.target)}**.`,
               );
     return {
-      state: pushMsg(s, "assistant", reply, s.room.budget > 0 ? { card: { type: "budget", ...b } } : undefined),
+      state: pushMsg(s, "assistant", reply, { card: { type: "budget", ...b } }),
       usedReceipt: false,
     };
   }
@@ -570,6 +646,17 @@ export function respond(
     }
 
     const wantsPatungan = /\b(patungan|bagi rata|patung|split)\b/i.test(t);
+    const matchedChore = matchChoreByText(s.chores, t);
+    if (!forceDuplicate && matchedChore?.mode === "event") {
+      const dup = checkRollingDuplicatePurchase(s, matchedChore.id, now, lang);
+      if (dup) {
+        const payload = buildDuplicateConfirmReply(dup, amt.amount, text, lang);
+        return {
+          state: pushMsg(s, "assistant", payload.reply, { card: payload.card }),
+          usedReceipt: false,
+        };
+      }
+    }
     const title = titleCase(
       text
         .replace(amt.match, " ")

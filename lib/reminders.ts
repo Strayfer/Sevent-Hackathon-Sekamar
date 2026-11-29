@@ -71,7 +71,7 @@ export function buildReminders(
     }
   }
 
-  if (s.room.budgetEnabled && s.room.budget > 0) {
+  if (s.room.budget > 0) {
     const b = budgetSnapshot(s.expenses, s.room.budget, now);
     if (b.status !== "aman") {
       items.push({

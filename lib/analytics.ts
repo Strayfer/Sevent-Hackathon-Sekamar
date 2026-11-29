@@ -1,3 +1,4 @@
+import { isWasteChoreName } from "./actions";
 import { CATEGORIES, budgetSnapshot, categoryTotals, currentMonthExpenses } from "./budget";
 import { formatRp } from "./format";
 import { type Lang, categoryLabel, getLang, tr } from "./i18nCore";
@@ -129,7 +130,7 @@ function isInPeriod(ts: number, period: AnalyticsPeriod, nowWib: WibDateParts): 
 
 /**
  * Deterministic 1–2 sentence Indonesian budget summary shared between
- * the Budget & Analytics modal (Tab A) and the chat budget_chart card.
+ * the Konsumsi (Consumption) modal (Tab A) and the chat budget_chart card.
  */
 export function buildBudgetInsight(state: AppState, nowMs: number = Date.now(), lang: Lang = getLang()): string {
   const bSnap = budgetSnapshot(state.expenses, state.room.budget, nowMs);
@@ -297,6 +298,56 @@ export interface PreviousMonthComparison {
   deltaPct: number | null;
 }
 
+export interface ConsumptionProjection {
+  projectedSpend: number;
+  daysElapsed: number;
+  daysInMonth: number;
+}
+
+export interface ResourceEventStat {
+  id: ConsumptionCategoryId;
+  label: string;
+  idLabel: string;
+  count: number;
+  currentMonthCount: number;
+  prevMonthCount: number;
+  deltaCount: number | null;
+  deltaPct: number | null;
+  hex: string;
+}
+
+export interface DuplicatePurchaseFlag {
+  choreId?: string;
+  choreName: string;
+  count: number;
+  totalSpend: number;
+}
+
+export interface ResponsibilityReport {
+  roomName: string;
+  monthLabel: string;
+  monthKey: string;
+  budgetTarget: number;
+  budgetEnabled: boolean;
+  totalSpend: number;
+  purchaseCount: number;
+  topCategory: {
+    id: ConsumptionCategoryId;
+    label: string;
+    idLabel: string;
+    spend: number;
+    spendPct: number;
+    count: number;
+  } | null;
+  MoM: PreviousMonthComparison;
+  resourceEvents: ResourceEventStat[];
+  segregatedCount: number;
+  segregationPct: number;
+  wasteTotalCount: number;
+  duplicateFlags: DuplicatePurchaseFlag[];
+  projection: ConsumptionProjection;
+}
+
 export interface ConsumptionAnalytics {
   period: AnalyticsPeriod;
   totalSpend: number;
@@ -307,6 +358,13 @@ export interface ConsumptionAnalytics {
   activeCategories: ConsumptionCategoryStat[];
   monthlyTrend: MonthlyPurchasePoint[];
   previousMonthComparison: PreviousMonthComparison;
+  projection: ConsumptionProjection;
+  perMemberCounts: Record<string, number>;
+  resourceEvents: ResourceEventStat[];
+  duplicatePurchases: DuplicatePurchaseFlag[];
+  segregatedCount: number;
+  segregationPct: number;
+  wasteTotalCount: number;
   insights: string[];
 }
 
@@ -336,18 +394,26 @@ export function computeConsumptionAnalytics(
   const countByCat = new Map<ConsumptionCategoryId, number>();
   const curMonthByCat = new Map<ConsumptionCategoryId, number>();
   const prevMonthByCat = new Map<ConsumptionCategoryId, number>();
+  const curMonthCountByCat = new Map<ConsumptionCategoryId, number>();
+  const prevMonthCountByCat = new Map<ConsumptionCategoryId, number>();
 
   for (const cat of CONSUMPTION_CATEGORIES) {
     spendByCat.set(cat.id, 0);
     countByCat.set(cat.id, 0);
     curMonthByCat.set(cat.id, 0);
     prevMonthByCat.set(cat.id, 0);
+    curMonthCountByCat.set(cat.id, 0);
+    prevMonthCountByCat.set(cat.id, 0);
   }
+
+  const perMemberCounts: Record<string, number> = {};
+  for (const m of state.members) perMemberCounts[m.id] = 0;
 
   for (const e of periodPurchases) {
     const cat = classifyPurchase(e);
     spendByCat.set(cat, (spendByCat.get(cat) ?? 0) + e.amount);
     countByCat.set(cat, (countByCat.get(cat) ?? 0) + 1);
+    perMemberCounts[e.paidBy] = (perMemberCounts[e.paidBy] ?? 0) + 1;
   }
 
   let currentMonthSpend = 0;
@@ -362,10 +428,12 @@ export function computeConsumptionAnalytics(
       currentMonthSpend += e.amount;
       currentMonthCount += 1;
       curMonthByCat.set(cat, (curMonthByCat.get(cat) ?? 0) + e.amount);
+      curMonthCountByCat.set(cat, (curMonthCountByCat.get(cat) ?? 0) + 1);
     } else if (mk === prevMonthKey) {
       prevMonthSpend += e.amount;
       prevMonthCount += 1;
       prevMonthByCat.set(cat, (prevMonthByCat.get(cat) ?? 0) + e.amount);
+      prevMonthCountByCat.set(cat, (prevMonthCountByCat.get(cat) ?? 0) + 1);
     }
   }
 
@@ -421,6 +489,66 @@ export function computeConsumptionAnalytics(
     deltaSpend: currentMonthSpend - prevMonthSpend,
     deltaPct: hasComparison && prevMonthSpend > 0 ? Math.round(((currentMonthSpend - prevMonthSpend) / prevMonthSpend) * 100) : null,
   };
+
+  const daysElapsed = Math.max(1, nowWib.day);
+  const daysInMonth = new Date(nowWib.year, nowWib.month, 0).getDate();
+  const projection: ConsumptionProjection = {
+    projectedSpend: Math.round((currentMonthSpend / daysElapsed) * daysInMonth),
+    daysElapsed,
+    daysInMonth,
+  };
+
+  const resourceEvents: ResourceEventStat[] = CONSUMPTION_CATEGORIES.map((meta, idx) => {
+    const count = countValues[idx];
+    const currentMonthCount = curMonthCountByCat.get(meta.id) ?? 0;
+    const prevMCount = prevMonthCountByCat.get(meta.id) ?? 0;
+    const deltaCount = prevMCount > 0 ? currentMonthCount - prevMCount : null;
+    const deltaPct = prevMCount > 0 ? Math.round(((currentMonthCount - prevMCount) / prevMCount) * 100) : null;
+    return {
+      id: meta.id,
+      label: meta.label,
+      idLabel: meta.idLabel,
+      count,
+      currentMonthCount,
+      prevMonthCount: prevMCount,
+      deltaCount,
+      deltaPct,
+      hex: meta.hex,
+    };
+  })
+    .filter((r) => r.count > 0 || r.currentMonthCount > 0 || r.prevMonthCount > 0)
+    .sort((a, b) => b.count - a.count || b.currentMonthCount - a.currentMonthCount);
+
+  const choreMap = new Map(state.chores.map((c) => [c.id, c]));
+  const rollingCutoff = nowMs - 7 * 86_400_000;
+  const dupGroups = new Map<string, DuplicatePurchaseFlag>();
+  for (const e of allPurchases) {
+    if (e.createdAt > nowMs || e.createdAt < rollingCutoff || !e.choreId) continue;
+    const chore = choreMap.get(e.choreId);
+    const isEventChore = chore ? chore.mode === "event" : e.choreAction === "event_done";
+    if (!isEventChore) continue;
+    const cur = dupGroups.get(e.choreId) ?? {
+      choreId: e.choreId,
+      choreName: chore?.name ?? e.title,
+      count: 0,
+      totalSpend: 0,
+    };
+    cur.count += 1;
+    cur.totalSpend += e.amount;
+    dupGroups.set(e.choreId, cur);
+  }
+  const duplicatePurchases = Array.from(dupGroups.values())
+    .filter((d) => d.count >= 2)
+    .sort((a, b) => b.count - a.count || b.totalSpend - a.totalSpend);
+
+  const monthWasteEntries = state.expenses.filter((e) => {
+    if (e.cancelled || getWibDateParts(e.createdAt).monthKey !== nowWib.monthKey) return false;
+    const choreName = e.choreId ? (choreMap.get(e.choreId)?.name ?? "") : "";
+    return e.wasteSegregated === true || isWasteChoreName(e.title) || isWasteChoreName(choreName);
+  });
+  const wasteTotalCount = monthWasteEntries.length;
+  const segregatedCount = monthWasteEntries.filter((e) => e.wasteSegregated === true).length;
+  const segregationPct = wasteTotalCount > 0 ? Math.round((segregatedCount / wasteTotalCount) * 100) : 0;
 
   // Strictly data-backed insights (never fabricated)
   const insights: string[] = [];
@@ -499,6 +627,37 @@ export function computeConsumptionAnalytics(
     }
   }
 
+  if (state.room.budget > 0 && currentMonthSpend > 0) {
+    const projPct = Math.round((projection.projectedSpend / state.room.budget) * 100);
+    insights.push(
+      tr(
+        lang,
+        `Proyeksi belanja bulan ini ${formatRp(projection.projectedSpend)} terhadap target ${formatRp(state.room.budget)} (${projPct}%).`,
+        `Projected spend this month is ${formatRp(projection.projectedSpend)} against the ${formatRp(state.room.budget)} budget (${projPct}%).`,
+      ),
+    );
+  }
+
+  for (const dup of duplicatePurchases) {
+    insights.push(
+      tr(
+        lang,
+        `Tercatat ${dup.count}× pembelian ${dup.choreName} dalam 7 hari terakhir (${formatRp(dup.totalSpend)}).`,
+        `${dup.count}× ${dup.choreName} purchases logged in the last 7 days (${formatRp(dup.totalSpend)}).`,
+      ),
+    );
+  }
+
+  if (wasteTotalCount > 0) {
+    insights.push(
+      tr(
+        lang,
+        `${segregatedCount} pembuangan terpilah bulan ini (${segregationPct}% dari ${wasteTotalCount} pembuangan).`,
+        `${segregatedCount} segregated waste disposals this month (${segregationPct}% of ${wasteTotalCount}).`,
+      ),
+    );
+  }
+
   return {
     period,
     totalSpend,
@@ -509,8 +668,109 @@ export function computeConsumptionAnalytics(
     activeCategories,
     monthlyTrend,
     previousMonthComparison,
+    projection,
+    perMemberCounts,
+    resourceEvents,
+    duplicatePurchases,
+    segregatedCount,
+    segregationPct,
+    wasteTotalCount,
     insights,
   };
+}
+
+export function buildResponsibilityReport(
+  state: AppState,
+  nowMs: number = Date.now(),
+  lang: Lang = getLang(),
+): ResponsibilityReport {
+  const nowWib = getWibDateParts(nowMs);
+  const analytics = computeConsumptionAnalytics(state, nowMs, "this_month", lang);
+  const topCat = analytics.activeCategories[0] ?? null;
+  return {
+    roomName: state.room.name.trim() || "Sekamar",
+    monthLabel: formatMonthShortLabel(nowWib.year, nowWib.month, nowWib.year, lang),
+    monthKey: nowWib.monthKey,
+    budgetTarget: state.room.budget,
+    budgetEnabled: state.room.budgetEnabled,
+    totalSpend: analytics.totalSpend,
+    purchaseCount: analytics.purchaseCount,
+    topCategory: topCat
+      ? {
+          id: topCat.id,
+          label: topCat.label,
+          idLabel: topCat.idLabel,
+          spend: topCat.spend,
+          spendPct: topCat.spendPct,
+          count: topCat.count,
+        }
+      : null,
+    MoM: analytics.previousMonthComparison,
+    resourceEvents: analytics.resourceEvents,
+    segregatedCount: analytics.segregatedCount,
+    segregationPct: analytics.segregationPct,
+    wasteTotalCount: analytics.wasteTotalCount,
+    duplicateFlags: analytics.duplicatePurchases,
+    projection: analytics.projection,
+  };
+}
+
+export function buildResponsibilityWaText(
+  report: ResponsibilityReport,
+  lang: Lang = getLang(),
+): string {
+  const header = `*${tr(lang, "Laporan Konsumsi Bertanggung Jawab", "Responsible Consumption Report")} - ${report.roomName}* (${report.monthLabel})`;
+  const lines: string[] = [
+    `${tr(lang, "Total belanja", "Total spend")}: ${formatRp(report.totalSpend)} (${report.purchaseCount} ${tr(lang, "transaksi", "purchases")})`,
+  ];
+
+  if (report.budgetTarget > 0) {
+    const pct = Math.round((report.projection.projectedSpend / report.budgetTarget) * 100);
+    lines.push(
+      `${tr(lang, "Proyeksi akhir bulan", "End-of-month projection")}: ${formatRp(report.projection.projectedSpend)} (${pct}% ${tr(lang, "dari anggaran", "of budget")} ${formatRp(report.budgetTarget)})`,
+    );
+  } else {
+    lines.push(
+      `${tr(lang, "Proyeksi akhir bulan", "End-of-month projection")}: ${formatRp(report.projection.projectedSpend)} (${report.projection.daysElapsed}/${report.projection.daysInMonth} ${tr(lang, "hari", "days")})`,
+    );
+  }
+
+  if (report.topCategory) {
+    const catName = lang === "en" ? report.topCategory.label : report.topCategory.idLabel;
+    lines.push(
+      `${tr(lang, "Kategori terbesar", "Top category")}: ${catName} (${formatRp(report.topCategory.spend)}, ${report.topCategory.spendPct}%)`,
+    );
+  }
+
+  if (report.MoM.hasComparison && report.MoM.deltaPct !== null) {
+    const sign = report.MoM.deltaPct > 0 ? "+" : "";
+    lines.push(
+      `${tr(lang, "Perbandingan bulan lalu", "Month-over-month")}: ${sign}${report.MoM.deltaPct}% (${formatRp(report.MoM.prevMonthSpend)})`,
+    );
+  }
+
+  if (report.resourceEvents.length > 0) {
+    lines.push("");
+    lines.push(`*${tr(lang, "Kejadian Konsumsi Sumber Daya", "Resource Purchase/Refill Events")}*`);
+    for (const ev of report.resourceEvents.slice(0, 5)) {
+      const evName = lang === "en" ? ev.label : ev.idLabel;
+      lines.push(`- ${evName}: ${ev.count}× ${tr(lang, "kejadian", "events")}`);
+    }
+  }
+
+  lines.push("");
+  lines.push(
+    `- ${tr(lang, "Pemilahan sampah", "Waste segregation")}: ${report.segregatedCount}/${report.wasteTotalCount} (${report.segregationPct}%)`,
+  );
+
+  if (report.duplicateFlags.length > 0) {
+    lines.push(`*${tr(lang, "Catatan Pembelian Berulang (7h)", "Repeat Purchases (7d)")}*`);
+    for (const dup of report.duplicateFlags) {
+      lines.push(`- ${dup.choreName}: ${dup.count}× (${formatRp(dup.totalSpend)})`);
+    }
+  }
+
+  return [header, "", ...lines].join("\n");
 }
 
 export function getConsumptionCategoryMeta(id: ConsumptionCategoryId): ConsumptionCategoryMeta {

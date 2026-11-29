@@ -31,6 +31,7 @@ const VALID_INLINE_CARDS = new Set<InlineChatCardType>([
   "budget_chart",
   "calendar_cta",
   "manual_cta",
+  "responsibility",
 ]);
 const MODAL_TO_CARD: Partial<Record<string, InlineChatCardType>> = {
   giliran: "chores",
@@ -225,17 +226,15 @@ function buildCompactContext(
       return `${shortDateTag(ew.dateStr)}: ${e.title} ${e.amount > 0 ? formatRp(e.amount) : "Gratis"} (${nm(e.paidBy)})`;
     });
 
-  // Budget line
-  let budgetLine = "Budget: NONAKTIF";
-  if (roomState.room.budgetEnabled) {
-    const b = budgetSnapshot(roomState.expenses, roomState.room.budget, now.getTime());
-    if (roomState.room.budget > 0) {
-      const rem = roomState.room.budget - b.total;
-      budgetLine = `Budget: ${formatRp(b.total)}/${formatRp(roomState.room.budget)} (${b.pct}%, ${rem >= 0 ? `sisa ${formatRp(rem)}` : `lewat ${formatRp(-rem)}`})`;
-    } else {
-      budgetLine = `Budget: terpakai ${formatRp(b.total)} (batas belum diatur)`;
-    }
-  }
+  // Consumption / budget line (always active; cap optional)
+  const b = budgetSnapshot(roomState.expenses, roomState.room.budget, now.getTime());
+  const budgetLine =
+    roomState.room.budget > 0
+      ? (() => {
+          const rem = roomState.room.budget - b.total;
+          return `Konsumsi: ${formatRp(b.total)}/${formatRp(roomState.room.budget)} (${b.pct}%, ${rem >= 0 ? `sisa ${formatRp(rem)}` : `lewat ${formatRp(-rem)}`})`;
+        })()
+      : `Konsumsi: terpakai ${formatRp(b.total)} (Tanpa batas)`;
 
   const parts = [
     `WIB: ${shortDateTag(wib.dateStr)} ${wib.timeStr} | Kemarin:${shortDateTag(yestStr)} | Besok:${shortDateTag(tomStr)} | Lusa:${shortDateTag(lusaStr)}`,
@@ -285,6 +284,7 @@ function sanitizeAction(raw: unknown): ChatAction | null {
 
 function inferInlineCardFromMessage(message: string, roomState: RoomState): InlineChatCardType | null {
   const t = message.toLowerCase();
+  if (/laporan|tanggung jawab|sdg|konsumsi bertanggung|responsibility/.test(t)) return "responsibility";
   if (/kalender|jadwal bulan ini|jadwal minggu|calendar/.test(t)) return "calendar_cta";
   if (/giliran|piket|jadwal|turn|roster/.test(t)) return "chores";
   if (/sejarah|riwayat|aktivitas|pengeluaran bulan ini|catatan bulan ini|history/.test(t)) {
@@ -297,7 +297,7 @@ function inferInlineCardFromMessage(message: string, roomState: RoomState): Inli
     return "budget_chart";
   }
   if (/budget|anggaran/.test(t)) {
-    return roomState.room.budgetEnabled && roomState.room.budget > 0 ? "budget" : "budget_chart";
+    return "budget";
   }
   return null;
 }
@@ -393,10 +393,11 @@ AKSI & KARTU INLINE:
   * pertanyaan grafik/rincian/chart pengeluaran -> card:"budget_chart", action:null
   * pertanyaan kalender/jadwal mingguan -> card:"calendar_cta", action:null
   * catat pengeluaran manual/form patungan -> card:"manual_cta", action:null
+  * pertanyaan laporan konsumsi bertanggung jawab / SDG-12 -> card:"responsibility", action:null
 - DILARANG mengembalikan OPEN_MODAL untuk giliran, sejarah, patungan, budget, atau kalender.
 
 Balas HANYA 1 JSON valid:
-{"reply":"balasan","card":null|"chores"|"sejarah"|"patungan"|"budget"|"budget_chart"|"calendar_cta"|"manual_cta","action":null|{"type":"COMPLETE_TASK"|"LOG_EXPENSE"|"TOGGLE_AWAY","taskId?":"id","title?":"judul","amount?":20000,"category?":"Air"|"Listrik"|"Pangan"|"Kebersihan"|"Lainnya","targetMemberId?":"id","isAway?":true}}`;
+{"reply":"balasan","card":null|"chores"|"sejarah"|"patungan"|"budget"|"budget_chart"|"calendar_cta"|"manual_cta"|"responsibility","action":null|{"type":"COMPLETE_TASK"|"LOG_EXPENSE"|"TOGGLE_AWAY","taskId?":"id","title?":"judul","amount?":20000,"category?":"Air"|"Listrik"|"Pangan"|"Kebersihan"|"Lainnya","targetMemberId?":"id","isAway?":true}}`;
 
   // Pass only the last 4 short user/assistant turns (truncated to 200 chars each, no bulky metadata)
   const rawHistory = (roomState.chatMessages ?? []).filter(
