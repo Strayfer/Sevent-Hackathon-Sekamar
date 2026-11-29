@@ -7,6 +7,7 @@ import {
   ArrowLeft,
   BadgeCheck,
   Bell,
+  CalendarClock,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -50,11 +51,12 @@ import {
 import { removeMemberFromRoom, setAway, transferAdmin } from "@/lib/actions";
 import { getCurrentAccessToken } from "@/lib/auth";
 import { CATEGORIES, budgetSnapshot, categoryTotals } from "@/lib/budget";
+import { getEffectiveNow, getOffsetDays, getServerOffsetDays, subscribeClock } from "@/lib/clock";
 import { formatRp, parseRupiahInput, uid } from "@/lib/format";
 import { tr, useLang } from "@/lib/i18n";
 import { compressImage } from "@/lib/image";
 import { MEMBER_COLOR_OPTIONS, getMemberColorOption, memberNameColorClass } from "@/lib/memberColors";
-import { removeRoomMemberRpc, transferRoomAdminRpc } from "@/lib/roomSync";
+import { deleteRoom, removeRoomMemberRpc, transferRoomAdminRpc } from "@/lib/roomSync";
 import {
   INTERVAL_PRESETS,
   SHIFT_PRESETS,
@@ -66,7 +68,7 @@ import {
   getLocalDateStr,
   getValidOrder,
 } from "@/lib/rotation";
-import { toggleTheme, updateState } from "@/lib/storage";
+import { setLocalSession, setState, toggleTheme, updateState } from "@/lib/storage";
 import type { GenerateSetupResponse } from "@/app/api/generate-setup/route";
 import type { AppState, Category, Chore, ChoreMode, Member, Qris, RoomType } from "@/lib/types";
 
@@ -121,6 +123,9 @@ export default function SetupScreen({
   createdBanner = false,
   onDone,
   onGoHome,
+  onBeforeDeleteRoom,
+  onDeleteRoomSuccess,
+  onDeleteRoomCancel,
 }: {
   state: AppState;
   activeMemberId: string | null;
@@ -131,10 +136,19 @@ export default function SetupScreen({
   createdBanner?: boolean;
   onDone: () => void;
   onGoHome: () => void;
+  onBeforeDeleteRoom?: (roomCode: string) => void;
+  onDeleteRoomSuccess?: (roomCode: string) => void;
+  onDeleteRoomCancel?: () => void;
 }) {
   const lang = useLang();
   const { room, members, chores } = state;
-  const [now] = useState(() => Date.now());
+  // Trusted role comes from public.room_members (never editable client state)
+  const isAdmin =
+    !isReadOnlyDemo && (memberRole ? memberRole === "admin" : !!activeMemberId && activeMemberId === state.adminMemberId);
+  const rawOffsetDays = useSyncExternalStore(subscribeClock, getOffsetDays, getServerOffsetDays);
+  const demoOffsetDays = isAdmin ? rawOffsetDays : 0;
+  const [baseNowMs] = useState(() => Date.now());
+  const now = baseNowMs + demoOffsetDays * 86_400_000;
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [busy, setBusy] = useState<string | null>(null);
   const [viewing, setViewing] = useState<Member | null>(null);
@@ -150,16 +164,18 @@ export default function SetupScreen({
   const [aiLastFailedPrompt, setAiLastFailedPrompt] = useState<string | null>(null);
   const [aiPreview, setAiPreview] = useState<GenerateSetupResponse | null>(null);
   const [aiApplied, setAiApplied] = useState(false);
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState("");
+  const [deletingRoom, setDeletingRoom] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
   const fileRefs = useRef<Record<string, HTMLInputElement | null>>({});
 
   const a11y = useSyncExternalStore(subscribeA11y, getA11ySnapshot, getA11yServerSnapshot);
   const ttsSupported = useSyncExternalStore(emptySub, isSpeechSynthesisSupported, () => false);
 
-  // Trusted role comes from public.room_members (never editable client state)
-  const isAdmin =
-    !isReadOnlyDemo && (memberRole ? memberRole === "admin" : !!activeMemberId && activeMemberId === state.adminMemberId);
   const canEditRoom = !isReadOnlyDemo && (isOnboarding || isAdmin);
   const adminMember = members.find((m) => m.id === state.adminMemberId) ?? members[0] ?? null;
+  const expectedRoomName = room.name.trim() || state.roomCode;
 
   const lastAiMessage = aiMessages[aiMessages.length - 1];
   const isAwaitingClarification = lastAiMessage?.role === "assistant" && !aiPreview;
@@ -362,6 +378,27 @@ export default function SetupScreen({
     }
   }
 
+  async function handleConfirmDeleteRoom(e: React.FormEvent) {
+    e.preventDefault();
+    if (!isAdmin || isReadOnlyDemo || deletingRoom) return;
+    if (deleteConfirmText.trim() !== expectedRoomName) return;
+    setDeletingRoom(true);
+    setDeleteError("");
+    onBeforeDeleteRoom?.(state.roomCode);
+    const res = await deleteRoom(state.roomCode);
+    if (!res.ok) {
+      onDeleteRoomCancel?.();
+      setDeleteError(res.error ?? tr(lang, "Gagal menghapus kamar.", "Failed to delete room."));
+      setDeletingRoom(false);
+      return;
+    }
+    setLocalSession(null);
+    setState(null, { pushRemote: false });
+    setDeleteModalOpen(false);
+    setDeletingRoom(false);
+    onDeleteRoomSuccess?.(state.roomCode);
+  }
+
   function addChore(
     name = "Tugas baru",
     mode: ChoreMode = "shift",
@@ -371,7 +408,7 @@ export default function SetupScreen({
     category: Category = "Kebersihan",
   ) {
     if (!canEditRoom) return;
-    const todayStr = getLocalDateStr(new Date());
+    const todayStr = getLocalDateStr(getEffectiveNow(isAdmin));
     updateState((s) => {
       const order = s.members.map((m) => m.id);
       const firstActive = s.members.find((m) => !m.away)?.id ?? order[0] ?? "";
@@ -399,7 +436,7 @@ export default function SetupScreen({
 
   function switchChoreMode(c: Chore, nextMode: ChoreMode) {
     if (!canEditRoom) return;
-    const todayStr = getLocalDateStr(new Date());
+    const todayStr = getLocalDateStr(getEffectiveNow(isAdmin));
     updateState((s) => {
       const order = getValidOrder(c, s.members);
       const firstActive = order.find((id) => s.members.some((m) => m.id === id && !m.away)) ?? order[0] ?? "";
@@ -433,7 +470,7 @@ export default function SetupScreen({
 
   function updateShiftDuration(c: Chore, nextDays: number) {
     if (!canEditRoom) return;
-    const todayStr = getLocalDateStr(new Date());
+    const todayStr = getLocalDateStr(getEffectiveNow(isAdmin));
     updateState((s) =>
       patchChore(s, c.id, {
         durationDays: clampDays(nextDays, 7),
@@ -446,7 +483,7 @@ export default function SetupScreen({
   function moveInRotation(c: Chore, index: number, delta: -1 | 1) {
     if (!canEditRoom) return;
     const target = index + delta;
-    const todayStr = getLocalDateStr(new Date());
+    const todayStr = getLocalDateStr(getEffectiveNow(isAdmin));
     updateState((s) => {
       const order = [...getValidOrder(c, s.members)];
       if (target < 0 || target >= order.length) return s;
@@ -550,6 +587,17 @@ export default function SetupScreen({
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
+            {demoOffsetDays !== 0 && (
+              <span
+                role="status"
+                className="rp hidden items-center gap-1 rounded-full border border-amber-500/35 bg-warn-soft px-2.5 py-1 text-[11px] font-semibold text-warn sm:inline-flex"
+              >
+                <CalendarClock size={12} />
+                {lang === "en"
+                  ? `Demo Mode · ${demoOffsetDays > 0 ? `+${demoOffsetDays}` : demoOffsetDays}d`
+                  : `Mode Demo · ${demoOffsetDays > 0 ? `+${demoOffsetDays}` : demoOffsetDays} hari`}
+              </span>
+            )}
             <button
               type="button"
               className="btn btn-secondary btn-icon btn-sm"
@@ -796,6 +844,38 @@ export default function SetupScreen({
                     />
                   </div>
                 </div>
+
+                {isAdmin && !isReadOnlyDemo && !isOnboarding && (
+                  <div className="mt-4 rounded-2xl border border-bad/40 bg-bad-soft p-5">
+                    <div className="flex flex-wrap items-start justify-between gap-4">
+                      <div className="min-w-0 flex-1">
+                        <p className="flex items-center gap-1.5 text-sm font-semibold text-bad">
+                          <AlertTriangle size={15} />
+                          {tr(lang, "Zona Berbahaya", "Danger Zone")}
+                        </p>
+                        <p className="mt-1 text-xs leading-relaxed text-prose">
+                          {tr(
+                            lang,
+                            "Menghapus kamar bersifat permanen dan tidak bisa dibatalkan. Semua anggota, undangan privat, daftar tugas, pengeluaran, riwayat chat, dan foto struk akan terhapus selamanya.",
+                            "Deleting this room is permanent and cannot be undone. All members, private invitations, chores, expenses, chat history, and receipt images will be deleted forever.",
+                          )}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDeleteConfirmText("");
+                          setDeleteError("");
+                          setDeleteModalOpen(true);
+                        }}
+                        className="btn btn-sm shrink-0 rounded-xl border border-bad/40 bg-bad text-white hover:opacity-90"
+                      >
+                        <Trash2 size={14} />
+                        {tr(lang, "Hapus Kamar & Riwayat", "Delete Room & History")}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </section>
             )}
 
@@ -840,7 +920,7 @@ export default function SetupScreen({
                                 label={`Sedang Pergi: ${m.name}`}
                                 onChange={(v) => {
                                   if (!canEditRoom) return;
-                                  updateState((s) => setAway(s, m.id, v));
+                                  updateState((s) => setAway(s, m.id, v, false, getEffectiveNow(isAdmin)));
                                 }}
                               />
                               {canEditRoom && !memberIsAdmin && (
@@ -1879,6 +1959,71 @@ export default function SetupScreen({
             />
             <p className="text-sm font-medium text-fg">{viewing.qris.accountName}</p>
           </div>
+        </Modal>
+      )}
+
+      {deleteModalOpen && isAdmin && !isReadOnlyDemo && (
+        <Modal
+          title={tr(lang, "Hapus Kamar Secara Permanen", "Permanently Delete Room")}
+          onClose={() => {
+            if (!deletingRoom) setDeleteModalOpen(false);
+          }}
+        >
+          <form className="flex flex-col gap-4" onSubmit={(e) => void handleConfirmDeleteRoom(e)}>
+            <div className="rounded-xl border border-bad/40 bg-bad-soft px-3.5 py-3 text-xs leading-relaxed text-bad">
+              {tr(
+                lang,
+                "Tindakan ini permanen. Semua anggota kamar akan keluar, dan seluruh tugas, pengeluaran, patungan, riwayat chat, serta foto bukti tidak bisa dipulihkan.",
+                "This action is permanent. All roommates will lose access and all chores, expenses, split bills, chat history, and receipt images cannot be recovered.",
+              )}
+            </div>
+
+            <div>
+              <label htmlFor="confirm-delete-room" className="mb-1.5 block text-xs font-medium text-muted">
+                {tr(
+                  lang,
+                  `Ketik nama kamar "${expectedRoomName}" untuk mengonfirmasi:`,
+                  `Type room name "${expectedRoomName}" to confirm:`,
+                )}
+              </label>
+              <input
+                id="confirm-delete-room"
+                type="text"
+                className="input"
+                autoFocus
+                disabled={deletingRoom}
+                placeholder={expectedRoomName}
+                value={deleteConfirmText}
+                onChange={(e) => setDeleteConfirmText(e.target.value)}
+              />
+            </div>
+
+            {deleteError && (
+              <p className="flex items-start gap-2 rounded-xl bg-bad-soft px-3 py-2 text-xs text-bad" role="alert">
+                <CircleAlert size={14} className="mt-0.5 shrink-0" />
+                <span>{deleteError}</span>
+              </p>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={deletingRoom}
+                onClick={() => setDeleteModalOpen(false)}
+              >
+                {tr(lang, "Batal", "Cancel")}
+              </button>
+              <button
+                type="submit"
+                disabled={deleteConfirmText.trim() !== expectedRoomName || deletingRoom}
+                className="btn btn-sm rounded-xl border border-bad/40 bg-bad text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                {deletingRoom ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
+                {tr(lang, "Hapus Permanen", "Delete Permanently")}
+              </button>
+            </div>
+          </form>
         </Modal>
       )}
     </div>

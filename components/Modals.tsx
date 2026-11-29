@@ -27,6 +27,7 @@ import {
   setPatunganSharePaid,
 } from "@/lib/actions";
 import { CATEGORIES, categoryTotals, monthTotal } from "@/lib/budget";
+import { getEffectiveNow } from "@/lib/clock";
 import {
   clampDays,
   formatSejarahDate,
@@ -58,11 +59,13 @@ export function ConfirmPaidChoreModal({
   state,
   chore,
   activeMemberId,
+  memberRole,
   onClose,
 }: {
   state: AppState;
   chore: Chore;
   activeMemberId: string | null;
+  memberRole?: "admin" | "member";
   onClose: () => void;
 }) {
   const [amount, setAmount] = useState(chore.cost ?? 0);
@@ -70,6 +73,7 @@ export function ConfirmPaidChoreModal({
   const [ocrResult, setOcrResult] = useState<VerifyReceiptResult | null>(null);
   const [verifying, setVerifying] = useState(false);
 
+  const isAdmin = memberRole ? memberRole === "admin" : !!activeMemberId && activeMemberId === state.adminMemberId;
   const requireTransactionProof = state.room.requireTransactionProof;
   const invalidReceipt = !!ocrResult && !ocrResult.isValidReceipt;
   const blockedByProof = verifying || (requireTransactionProof && (!proofImage || invalidReceipt));
@@ -92,7 +96,7 @@ export function ConfirmPaidChoreModal({
         activeMemberId,
         undefined,
         undefined,
-        new Date(),
+        getEffectiveNow(isAdmin),
         amount,
         proofImage ?? undefined,
         ocrSummary,
@@ -1102,7 +1106,9 @@ export function ChoresModal({
                             onClick={() =>
                               hasCost
                                 ? setConfirmingChore(c)
-                                : updateState((s) => doneChore(s, c.id, activeMemberId, undefined, undefined, new Date()))
+                                : updateState((s) =>
+                                    doneChore(s, c.id, activeMemberId, undefined, undefined, getEffectiveNow(isAdmin)),
+                                  )
                             }
                           >
                             {hasCost ? <ImageUp size={12} /> : <Check size={12} />}
@@ -1113,6 +1119,7 @@ export function ChoresModal({
                           chore={c}
                           state={state}
                           activeMemberId={activeMemberId}
+                          isAdmin={isAdmin}
                           nowDate={nowDate}
                           preferUp={preferUp}
                           variant="ghost"
@@ -1131,6 +1138,7 @@ export function ChoresModal({
           state={state}
           chore={confirmingChore}
           activeMemberId={activeMemberId}
+          memberRole={memberRole}
           onClose={() => setConfirmingChore(null)}
         />
       )}

@@ -141,6 +141,15 @@ export type ChatCard =
   | { type: "manual_cta" }
   | { type: "calendar_cta" };
 
+export type InlineChatCardType =
+  | "chores"
+  | "sejarah"
+  | "patungan"
+  | "budget"
+  | "budget_chart"
+  | "calendar_cta"
+  | "manual_cta";
+
 /** Shared synced room chat message (persisted inside RoomState). */
 export interface ChatMessage {
   id: string;

@@ -12,7 +12,7 @@ import {
   getSuccessionQueue,
   parseLocalDateStr,
 } from "@/lib/rotation";
-import type { Category, ChatAction, RoomState, VerifyReceiptResult } from "@/lib/types";
+import type { Category, ChatAction, InlineChatCardType, RoomState, VerifyReceiptResult } from "@/lib/types";
 
 const VALID_CATEGORIES = new Set<Category>(["Air", "Listrik", "Pangan", "Kebersihan", "Lainnya"]);
 const VALID_ACTION_TYPES = new Set<ChatAction["type"]>([
@@ -23,6 +23,22 @@ const VALID_ACTION_TYPES = new Set<ChatAction["type"]>([
   "OPEN_MODAL",
 ]);
 const VALID_MODALS = new Set(["giliran", "sejarah", "kalender", "patungan", "catat", "pengaturan"]);
+const VALID_INLINE_CARDS = new Set<InlineChatCardType>([
+  "chores",
+  "sejarah",
+  "patungan",
+  "budget",
+  "budget_chart",
+  "calendar_cta",
+  "manual_cta",
+]);
+const MODAL_TO_CARD: Partial<Record<string, InlineChatCardType>> = {
+  giliran: "chores",
+  sejarah: "sejarah",
+  patungan: "patungan",
+  kalender: "calendar_cta",
+  catat: "manual_cta",
+};
 
 const ID_DAYS_SHORT = ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"];
 const ID_MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
@@ -138,8 +154,9 @@ function buildCompactContext(
   userMessage: string,
   hasProofImage: boolean,
   ocrResult?: VerifyReceiptResult | null,
+  nowOverride?: Date,
 ): string {
-  const now = new Date();
+  const now = nowOverride ?? new Date();
   const wib = getWibParts(now);
   const wibToday = parseLocalDateStr(wib.dateStr) ?? now;
   const active = roomState.members.find((m) => m.id === activeMemberId) ?? roomState.members[0];
@@ -266,6 +283,25 @@ function sanitizeAction(raw: unknown): ChatAction | null {
   return action;
 }
 
+function inferInlineCardFromMessage(message: string, roomState: RoomState): InlineChatCardType | null {
+  const t = message.toLowerCase();
+  if (/kalender|jadwal bulan ini|jadwal minggu|calendar/.test(t)) return "calendar_cta";
+  if (/giliran|piket|jadwal|turn|roster/.test(t)) return "chores";
+  if (/sejarah|riwayat|aktivitas|pengeluaran bulan ini|catatan bulan ini|history/.test(t)) {
+    return roomState.expenses.some((e) => !e.cancelled) ? "sejarah" : null;
+  }
+  if (/patungan|tagihan|split bill/.test(t)) {
+    return "patungan";
+  }
+  if (/grafik|chart|rincian pengeluaran|breakdown/.test(t)) {
+    return "budget_chart";
+  }
+  if (/budget|anggaran/.test(t)) {
+    return roomState.room.budgetEnabled && roomState.room.budget > 0 ? "budget" : "budget_chart";
+  }
+  return null;
+}
+
 export async function POST(req: Request) {
   if (process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
     const authUser = await verifyBearerUser(req);
@@ -280,6 +316,7 @@ export async function POST(req: Request) {
   let hasProofImage = false;
   let ocrResult: VerifyReceiptResult | null = null;
   let lang: "id" | "en" = "id";
+  let clientNowMs: number | undefined;
 
   try {
     const body = (await req.json()) as {
@@ -289,6 +326,7 @@ export async function POST(req: Request) {
       hasProofImage?: boolean;
       ocrResult?: VerifyReceiptResult | null;
       lang?: "id" | "en";
+      clientNowMs?: number;
     };
     message = typeof body.message === "string" ? body.message.trim() : "";
     activeMemberId = typeof body.activeMemberId === "string" ? body.activeMemberId : "";
@@ -296,6 +334,13 @@ export async function POST(req: Request) {
     hasProofImage = Boolean(body.hasProofImage);
     ocrResult = body.ocrResult ?? null;
     lang = body.lang === "en" ? "en" : "id";
+    if (
+      typeof body.clientNowMs === "number" &&
+      Number.isFinite(body.clientNowMs) &&
+      Math.abs(body.clientNowMs - Date.now()) <= 3660 * 86_400_000
+    ) {
+      clientNowMs = body.clientNowMs;
+    }
   } catch {
     return NextResponse.json({ error: "Payload tidak valid" }, { status: 400 });
   }
@@ -313,31 +358,45 @@ export async function POST(req: Request) {
     );
   }
 
+  // Honor clientNowMs strictly for the room's admin during demo time-travel
+  const isRoomAdmin = !!activeMemberId && activeMemberId === roomState.adminMemberId;
+  const effectiveNow = isRoomAdmin && clientNowMs !== undefined ? new Date(clientNowMs) : new Date();
+
   const langRule =
     lang === "en"
       ? "BAHASA BALASAN: Balas SELURUH teks `reply` dalam bahasa Inggris (English) yang bersih, ramah, dan profesional, sambil tetap mempertahankan nominal `Rp ...` dan nama kamar/tugas/penghuni persis dari KONTEKS."
       : "BAHASA BALASAN: Balas dalam bahasa Indonesia yang bersih, natural, dan cenderung profesional (tanpa gaul/robotik; hindari kata Piutang/Saldo/Impas/Terima/Riwayat).";
 
-  const systemPrompt = `Kamu Sekamar, asisten koordinator kamar yang ramah, ringkas (1-3 kalimat), dan profesional.
+  const systemPrompt = `Kamu Sekamar, asisten koordinator kamar yang ramah, ringkas, dan profesional.
 ${langRule}
 
 ATURAN KETAT:
 - HANYA gunakan fakta dari KONTEKS di bawah. Jangan mengarang nama, jadwal, atau nominal.
 - Jawab pertanyaan tanggal ("besok", "lusa", "tomorrow", "minggu depan", tanggal X) dari daftar Jadwal 14 Hari.
 - Jika tanggal tidak ada di kalender (misal 31 Nov padahal Nov=30 hari), koreksi sopan dan sebutkan jadwal tanggal sekitar yang valid.
-- Jika pengguna meminta menukar jadwal lewat chat, set action:null dan arahkan untuk menukar jadwal lewat modal Giliran Hari Ini / Today's Turns agar tidak salah tukar.
+- Jika pengguna bertanya giliran/piket/jadwal/sejarah/patungan/budget/kalender, RINGKAS faktanya langsung di \`reply\` (sebutkan nama penghuni, tugas, status/sisa hari, atau angka nominal yang relevan) DAN sertakan field \`card\` yang sesuai agar kartu interaktif langsung tampil inline di chat.
+- JANGAN PERNAH menyuruh pengguna memeriksa popup/halaman terpisah tanpa merangkum jawabannya di \`reply\`.
+- Jika pengguna meminta menukar jadwal lewat chat, set action:null, card:"chores", dan arahkan menggunakan tombol **Tukar** di menu **Giliran Hari Ini** di bilah kiri agar tidak salah tukar.
 - Jika di luar topik kamar/acak, jawab singkat sopan lalu arahkan kembali ke tugas/jadwal/budget kamar.
 - Gunakan **tebal** pada kata kunci penting (**giliranmu**/**your turn**, **hari ini**/**today**, **besok**/**tomorrow**, nama tugas, **Rp ...**).
 
-AKSI:
+AKSI & KARTU INLINE:
 - Mode shift berputar otomatis; JANGAN pakai COMPLETE_TASK untuk shift.
 - Jika BuktiWajib=YA dan cost>0 tanpa foto valid (termasuk Admin), set action:null dan minta unggah struk/QRIS.
 - Jika foto valid cocok dengan tugas berbayar aktif, pakai COMPLETE_TASK dengan taskId & amount OCR.
 - Non-Admin tidak boleh menyelesaikan tugas orang lain (set action:null).
-- Boleh pakai OPEN_MODAL ("giliran"|"sejarah"|"kalender"|"patungan"|"catat"|"pengaturan") jika relevan.
+- Field \`card\` (tampil inline di chat):
+  * pertanyaan giliran/piket/jadwal -> card:"chores", action:null
+  * pertanyaan sejarah/aktivitas/catatan pengeluaran -> card:"sejarah", action:null
+  * pertanyaan patungan/tagihan -> card:"patungan", action:null
+  * pertanyaan status budget/anggaran -> card:"budget", action:null
+  * pertanyaan grafik/rincian/chart pengeluaran -> card:"budget_chart", action:null
+  * pertanyaan kalender/jadwal mingguan -> card:"calendar_cta", action:null
+  * catat pengeluaran manual/form patungan -> card:"manual_cta", action:null
+- DILARANG mengembalikan OPEN_MODAL untuk giliran, sejarah, patungan, budget, atau kalender.
 
 Balas HANYA 1 JSON valid:
-{"reply":"balasan","action":null|{"type":"COMPLETE_TASK"|"LOG_EXPENSE"|"TOGGLE_AWAY"|"OPEN_MODAL","taskId?":"id","title?":"judul","amount?":20000,"category?":"Air"|"Listrik"|"Pangan"|"Kebersihan"|"Lainnya","targetMemberId?":"id","isAway?":true,"modal?":"giliran"}}`;
+{"reply":"balasan","card":null|"chores"|"sejarah"|"patungan"|"budget"|"budget_chart"|"calendar_cta"|"manual_cta","action":null|{"type":"COMPLETE_TASK"|"LOG_EXPENSE"|"TOGGLE_AWAY","taskId?":"id","title?":"judul","amount?":20000,"category?":"Air"|"Listrik"|"Pangan"|"Kebersihan"|"Lainnya","targetMemberId?":"id","isAway?":true}}`;
 
   // Pass only the last 4 short user/assistant turns (truncated to 200 chars each, no bulky metadata)
   const rawHistory = (roomState.chatMessages ?? []).filter(
@@ -357,7 +416,7 @@ Balas HANYA 1 JSON valid:
     };
   });
 
-  const contextBlock = buildCompactContext(roomState, activeMemberId, message, hasProofImage, ocrResult);
+  const contextBlock = buildCompactContext(roomState, activeMemberId, message, hasProofImage, ocrResult, effectiveNow);
 
   const groqRes = await callGroqJson({
     apiKey,
@@ -395,9 +454,31 @@ Balas HANYA 1 JSON valid:
     );
   }
 
-  const action = sanitizeAction(parsed.action);
+  let cardType: InlineChatCardType | null =
+    typeof parsed.card === "string" && VALID_INLINE_CARDS.has(parsed.card as InlineChatCardType)
+      ? (parsed.card as InlineChatCardType)
+      : null;
+
+  let action = sanitizeAction(parsed.action);
+
+  // Never allow OPEN_MODAL for view intents; convert them cleanly to inline cards
+  if (action?.type === "OPEN_MODAL") {
+    const mapped = action.modal ? MODAL_TO_CARD[action.modal] : undefined;
+    if (mapped) {
+      cardType = cardType ?? mapped;
+      action = null;
+    } else if (action.modal !== "pengaturan") {
+      action = null;
+    }
+  }
+
+  if (!cardType && !action) {
+    cardType = inferInlineCardFromMessage(message, roomState);
+  }
+
   return NextResponse.json({
     reply: replyText,
+    card: cardType,
     action,
   });
 }

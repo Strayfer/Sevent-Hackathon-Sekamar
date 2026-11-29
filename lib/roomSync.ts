@@ -229,8 +229,18 @@ export async function removeRoomMemberRpc(
   return { ok: true };
 }
 
+/** Permanently delete a room and all associated storage receipts (Admin ONLY via RPC). */
+export async function deleteRoom(roomCode: string): Promise<{ ok: boolean; error?: string }> {
+  if (!supabase) return { ok: false, error: "Supabase belum dikonfigurasi." };
+  const code = normalizeRoomCode(roomCode);
+  if (!code) return { ok: false, error: "Kode kamar tidak valid." };
+  const { error } = await supabase.rpc("delete_room", { p_room_code: code });
+  if (error) return { ok: false, error: error.message };
+  return { ok: true };
+}
+
 /** Subscribe to real-time Postgres changes on `public.rooms` for a specific authorized `roomCode`. */
-export function subscribeToRoomRealtime(roomCode: string): () => void {
+export function subscribeToRoomRealtime(roomCode: string, onRoomDeleted?: () => void): () => void {
   const code = normalizeRoomCode(roomCode);
   if (!supabase || !code) {
     setSyncStatus("offline");
@@ -250,8 +260,16 @@ export function subscribeToRoomRealtime(roomCode: string): () => void {
         filter: `code=eq.${code}`,
       },
       (payload) => {
+        if (payload.eventType === "DELETE") {
+          onRoomDeleted?.();
+          return;
+        }
         const record = payload.new as { state?: unknown } | null;
-        if (!record?.state) return;
+        if (!record || typeof record !== "object" || Object.keys(record).length === 0) {
+          onRoomDeleted?.();
+          return;
+        }
+        if (!record.state) return;
         const normalized = normalizeRoomState(record.state);
         if (normalized) {
           applyIncomingRemoteState(normalized);

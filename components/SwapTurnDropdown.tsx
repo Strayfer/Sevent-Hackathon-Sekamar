@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { swapChore } from "@/lib/actions";
+import { getEffectiveNow } from "@/lib/clock";
 import { getMemberColorOption } from "@/lib/memberColors";
 import { getEffectiveAssignee } from "@/lib/rotation";
 import { updateState } from "@/lib/storage";
@@ -13,6 +14,7 @@ export default function SwapTurnDropdown({
   chore,
   state,
   activeMemberId,
+  isAdmin = false,
   nowDate,
   preferUp = false,
   variant = "secondary",
@@ -21,6 +23,7 @@ export default function SwapTurnDropdown({
   chore: Chore;
   state: AppState;
   activeMemberId: string | null;
+  isAdmin?: boolean;
   nowDate: Date;
   preferUp?: boolean;
   variant?: "ghost" | "secondary";
@@ -66,7 +69,7 @@ export default function SwapTurnDropdown({
   }
 
   function pickMember(targetMemberId: string) {
-    updateState((s) => swapChore(s, chore.id, activeMemberId, targetMemberId, new Date()));
+    updateState((s) => swapChore(s, chore.id, activeMemberId, targetMemberId, getEffectiveNow(isAdmin)));
     setOpen(false);
   }
 

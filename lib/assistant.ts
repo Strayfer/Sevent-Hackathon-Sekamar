@@ -165,7 +165,7 @@ export function respond(
   }
 
   if (/(sudah|udah|balik).*(pulang|balik|kembali)|kembali dari|sudah di kamar/.test(t)) {
-    s = setAway(s, me.id, false);
+    s = setAway(s, me.id, false, false, nowDate);
     return {
       state: pushMsg(
         s,
@@ -177,7 +177,7 @@ export function respond(
   }
 
   if (/pulang kampung|mudik|sedang pergi|saya pergi|lagi pergi|libur/.test(t)) {
-    s = setAway(s, me.id, true, true);
+    s = setAway(s, me.id, true, true, nowDate);
     return {
       state: pushMsg(
         s,
@@ -315,6 +315,7 @@ export function respond(
           s,
           "assistant",
           "Belum ada daftar tugas yang diatur untuk kamar ini. Kamu bisa menambahkannya di **Pengaturan Kamar**.",
+          { card: { type: "chores" } },
         ),
         usedReceipt: false,
       };

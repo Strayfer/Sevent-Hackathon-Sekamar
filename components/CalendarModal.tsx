@@ -6,6 +6,7 @@ import { ChoreIcon, IconBadge, Modal } from "./ui";
 import { ConfirmPaidChoreModal } from "./Modals";
 import { ProofLightbox, formatProofTimestamp } from "./ProofUI";
 import { doneChore } from "@/lib/actions";
+import { getEffectiveNow } from "@/lib/clock";
 import { formatRp } from "@/lib/format";
 import { tr, useLang } from "@/lib/i18n";
 import { memberNameColorClass } from "@/lib/memberColors";
@@ -375,7 +376,14 @@ export default function CalendarModal({
                                   hasCost
                                     ? setConfirmingChore(it.chore)
                                     : updateState((s) =>
-                                        doneChore(s, it.chore.id, activeMemberId, undefined, undefined, new Date()),
+                                        doneChore(
+                                          s,
+                                          it.chore.id,
+                                          activeMemberId,
+                                          undefined,
+                                          undefined,
+                                          getEffectiveNow(isAdmin),
+                                        ),
                                       )
                                 }
                               >
@@ -433,7 +441,7 @@ export default function CalendarModal({
                                   hasCost
                                     ? setConfirmingChore(c)
                                     : updateState((s) =>
-                                        doneChore(s, c.id, activeMemberId, undefined, undefined, new Date()),
+                                        doneChore(s, c.id, activeMemberId, undefined, undefined, getEffectiveNow(isAdmin)),
                                       )
                                 }
                               >
@@ -458,6 +466,7 @@ export default function CalendarModal({
           state={state}
           chore={confirmingChore}
           activeMemberId={activeMemberId}
+          memberRole={memberRole}
           onClose={() => setConfirmingChore(null)}
         />
       )}

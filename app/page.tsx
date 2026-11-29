@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Session } from "@supabase/supabase-js";
 import AuthScreen from "@/components/AuthScreen";
 import RoomHubScreen from "@/components/RoomHubScreen";
@@ -63,6 +63,8 @@ export default function Page() {
 
   const [view, setView] = useState<"ai" | "setup" | "hub">("hub");
   const [newlyCreated, setNewlyCreated] = useState(false);
+  const [hubToast, setHubToast] = useState<{ message: string; tone?: "ok" | "warn" } | null>(null);
+  const selfDeletingRoomRef = useRef<string | null>(null);
   const [pendingInvite, setPendingInvite] = useState<string | null>(() => {
     if (typeof window === "undefined") return null;
     const params = new URLSearchParams(window.location.search);
@@ -206,12 +208,31 @@ export default function Page() {
       }
     });
 
-    const unsubscribe = subscribeToRoomRealtime(activeRoomCode);
+    const unsubscribe = subscribeToRoomRealtime(activeRoomCode, () => {
+      if (cancelled) return;
+      if (selfDeletingRoomRef.current === activeRoomCode) return;
+      setActiveMembership(null);
+      setLocalSession(null);
+      setState(null, { pushRemote: false });
+      setSyncStatus("offline");
+      setNewlyCreated(false);
+      setHubToast({ message: "Kamar ini dihapus oleh Admin", tone: "warn" });
+      if (authSession?.user) {
+        void refreshUserRooms(authSession.user.id);
+      }
+      setView("hub");
+    });
     return () => {
       cancelled = true;
       unsubscribe();
     };
-  }, [mounted, authSession?.user, activeRoomCode]);
+  }, [mounted, authSession?.user, activeRoomCode, refreshUserRooms]);
+
+  useEffect(() => {
+    if (!hubToast) return;
+    const id = window.setTimeout(() => setHubToast(null), 6000);
+    return () => window.clearTimeout(id);
+  }, [hubToast]);
 
   function handleEnterRoom(
     room: AppState,
@@ -221,6 +242,8 @@ export default function Page() {
   ) {
     setDemoState(null);
     setPendingInvite(null);
+    setHubToast(null);
+    selfDeletingRoomRef.current = null;
     setState(room, { pushRemote: false });
     setLocalSession({ roomCode: room.roomCode, activeMemberId: memberId });
     setActiveMembership({ roomCode: room.roomCode, memberId, role });
@@ -354,6 +377,8 @@ export default function Page() {
       <RoomHubScreen
         profile={profile}
         initialInviteToken={pendingInvite}
+        toast={hubToast}
+        onDismissToast={() => setHubToast(null)}
         onProfileUpdated={setProfile}
         onEnterRoom={handleEnterRoom}
         onSignOut={() => void handleSignOut()}
@@ -376,6 +401,24 @@ export default function Page() {
         }}
         onGoHome={() => {
           setNewlyCreated(false);
+          setView("hub");
+        }}
+        onBeforeDeleteRoom={(roomCode) => {
+          selfDeletingRoomRef.current = roomCode;
+        }}
+        onDeleteRoomCancel={() => {
+          selfDeletingRoomRef.current = null;
+        }}
+        onDeleteRoomSuccess={() => {
+          setActiveMembership(null);
+          setLocalSession(null);
+          setState(null, { pushRemote: false });
+          setSyncStatus("offline");
+          setNewlyCreated(false);
+          setHubToast({ message: "Kamar berhasil dihapus.", tone: "ok" });
+          if (authSession?.user) {
+            void refreshUserRooms(authSession.user.id);
+          }
           setView("hub");
         }}
       />

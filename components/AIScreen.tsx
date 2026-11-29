@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   Accessibility,
   ArrowLeft,
+  CalendarClock,
   CalendarDays,
   ChevronRight,
   ChevronsUpDown,
@@ -47,6 +48,7 @@ import { buildBudgetInsight } from "@/lib/analytics";
 import { guessCategory } from "@/lib/assistant";
 import { getCurrentAccessToken } from "@/lib/auth";
 import { budgetSnapshot } from "@/lib/budget";
+import { getEffectiveNow, getOffsetDays, getServerOffsetDays, subscribeClock } from "@/lib/clock";
 import { formatRp } from "@/lib/format";
 import { setLang, tr, useLang } from "@/lib/i18n";
 import { memberNameColorClass } from "@/lib/memberColors";
@@ -70,7 +72,9 @@ import {
 import type {
   AppState,
   ChatAction,
+  ChatCard,
   Chore,
+  InlineChatCardType,
   ProofMeta,
   RoomMembershipSummary,
   UserProfile,
@@ -84,6 +88,28 @@ const SCALES: { value: TextScale; label: string; pct: string }[] = [
 ];
 
 const emptySub = () => () => {};
+const DAY_MS = 86_400_000;
+
+function buildCardFromType(
+  cardType: InlineChatCardType | null | undefined,
+  state: AppState,
+  nowMs: number,
+): ChatCard | undefined {
+  if (!cardType) return undefined;
+  if (cardType === "chores") return { type: "chores" };
+  if (cardType === "sejarah") return { type: "sejarah" };
+  if (cardType === "patungan") return { type: "patungan" };
+  if (cardType === "budget_chart") return { type: "budget_chart" };
+  if (cardType === "calendar_cta") return { type: "calendar_cta" };
+  if (cardType === "manual_cta") return { type: "manual_cta" };
+  if (cardType === "budget") {
+    if (state.room.budgetEnabled && state.room.budget > 0) {
+      return { type: "budget", ...budgetSnapshot(state.expenses, state.room.budget, nowMs) };
+    }
+    return { type: "budget_chart" };
+  }
+  return undefined;
+}
 
 /**
  * Matches an uploaded receipt (with optional text) to the most likely active paid task.
@@ -681,13 +707,24 @@ export default function AIScreen({
   onSignOut: () => void;
 }) {
   const lang = useLang();
-  const [now] = useState(() => Date.now());
+  // Trusted role comes strictly from public.room_members (never client-impersonatable)
+  const isAdmin = !isReadOnlyDemo && memberRole === "admin";
+  const rawOffsetDays = useSyncExternalStore(subscribeClock, getOffsetDays, getServerOffsetDays);
+  const demoOffsetDays = isAdmin ? rawOffsetDays : 0;
+  const [baseNowMs, setBaseNowMs] = useState(() => Date.now());
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [thinking, setThinking] = useState(false);
   const [modal, setModal] = useState<"sejarah" | "calendar" | "chores" | "patungan" | "manual" | "analytics" | null>(
     null,
   );
+
+  useEffect(() => {
+    const id = window.setInterval(() => setBaseNowMs(Date.now()), 60000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const now = baseNowMs + demoOffsetDays * DAY_MS;
 
   const syncStatus = useSyncExternalStore(
     subscribeSyncStatus,
@@ -701,9 +738,6 @@ export default function AIScreen({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [mobileOpen]);
-
-  // Trusted role comes strictly from public.room_members (never client-impersonatable)
-  const isAdmin = !isReadOnlyDemo && memberRole === "admin";
 
   /**
    * Async Groq Conversational AI pipeline with strict client-side guardrails + seamless fallback to local assistant.
@@ -736,7 +770,7 @@ export default function AIScreen({
     const latestAfterUser = getSnapshot();
     if (!latestAfterUser || !me) return false;
 
-    const nowDate = new Date();
+    const nowDate = getEffectiveNow(isAdmin);
     const userIsAdmin = me.id === latestAfterUser.adminMemberId;
     const validProof = !!proofImage && ocrResult?.isValidReceipt !== false;
 
@@ -844,11 +878,13 @@ export default function AIScreen({
           hasProofImage: !!proofImage,
           ocrResult,
           lang,
+          clientNowMs: isAdmin ? nowDate.getTime() : undefined,
         }),
       });
 
       const data = (await res.json().catch(() => ({}))) as {
         reply?: string;
+        card?: InlineChatCardType | null;
         action?: ChatAction | null;
         error?: string;
       };
@@ -860,6 +896,7 @@ export default function AIScreen({
         return false;
       }
 
+      const inlineCard = buildCardFromType(data.card, latestAfterUser, nowDate.getTime());
       const action = data.action ?? null;
 
       if (!action) {
@@ -884,29 +921,27 @@ export default function AIScreen({
             return true;
           }
         }
-        updateState((s) => pushMsg(s, "assistant", data.reply!));
+        updateState((s) => pushMsg(s, "assistant", data.reply!, inlineCard ? { card: inlineCard } : undefined));
         return false;
       }
 
       if (action.type === "OPEN_MODAL") {
-        const cardMap = {
-          giliran: { type: "chores" as const },
-          sejarah: { type: "sejarah" as const },
-          kalender: { type: "calendar_cta" as const },
-          patungan: { type: "patungan" as const },
-          catat: { type: "manual_cta" as const },
-          pengaturan: undefined,
+        // Client-side guard: NEVER auto-open giliran/sejarah/patungan/kalender/catat modals from chat.
+        // Convert them strictly to inline chat cards; modals stay reachable only via sidebar/toolbar buttons.
+        const cardMap: Partial<Record<NonNullable<ChatAction["modal"]>, InlineChatCardType>> = {
+          giliran: "chores",
+          sejarah: "sejarah",
+          kalender: "calendar_cta",
+          patungan: "patungan",
+          catat: "manual_cta",
         };
-        const chosenModal = action.modal;
+        const mappedCard = (action.modal ? buildCardFromType(cardMap[action.modal], latestAfterUser, nowDate.getTime()) : undefined) ?? inlineCard;
         updateState((s) =>
-          pushMsg(s, "assistant", data.reply!, chosenModal ? { card: cardMap[chosenModal] } : undefined),
+          pushMsg(s, "assistant", data.reply!, mappedCard ? { card: mappedCard } : undefined),
         );
-        if (chosenModal === "giliran") setModal("chores");
-        else if (chosenModal === "sejarah") setModal("sejarah");
-        else if (chosenModal === "kalender") setModal("calendar");
-        else if (chosenModal === "patungan") setModal("patungan");
-        else if (chosenModal === "catat") setModal("manual");
-        else if (chosenModal === "pengaturan") onOpenSettings();
+        if (action.modal === "pengaturan") {
+          onOpenSettings();
+        }
         return false;
       }
 
@@ -914,7 +949,7 @@ export default function AIScreen({
         const targetId = userIsAdmin && action.targetMemberId ? action.targetMemberId : me.id;
         const nextAway = Boolean(action.isAway);
         updateState((s) => {
-          const updated = setAway(s, targetId, nextAway, nextAway);
+          const updated = setAway(s, targetId, nextAway, nextAway, nowDate);
           return pushMsg(updated, "assistant", data.reply!);
         });
         return false;
@@ -1079,7 +1114,7 @@ export default function AIScreen({
     setMobileOpen(false);
     setModal(null);
     const cur = getSnapshot() ?? state;
-    const insight = buildBudgetInsight(cur, Date.now());
+    const insight = buildBudgetInsight(cur, getEffectiveNow(isAdmin).getTime());
     updateState((s) => pushMsg(s, "assistant", insight, { card: { type: "budget_chart" } }));
   }
 
@@ -1398,10 +1433,10 @@ export default function AIScreen({
 
       {/* Main Canvas (transparent so ambient Dark/Light mesh glows behind the chat) */}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-transparent">
-        {/* Responsive top bar: on mobile (< lg) shows menu button + room name + live Tersinkron dot; on desktop only when sidebar collapsed */}
+        {/* Responsive top bar: on mobile (< lg) shows menu button + room name + live Tersinkron dot; on desktop visible when sidebar collapsed or demo time-travel is active */}
         <header
           className={`flex h-[52px] shrink-0 items-center justify-between gap-2 bg-transparent px-3.5 sm:px-5 ${
-            sidebarOpen ? "lg:hidden" : ""
+            sidebarOpen && demoOffsetDays === 0 ? "lg:hidden" : ""
           }`}
         >
           <div className="flex min-w-0 items-center gap-2.5">
@@ -1435,6 +1470,18 @@ export default function AIScreen({
               </p>
             </div>
           </div>
+
+          {demoOffsetDays !== 0 && (
+            <span
+              role="status"
+              className="rp ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-full border border-amber-500/35 bg-warn-soft px-3 py-1 text-[11.5px] font-semibold text-warn"
+            >
+              <CalendarClock size={13} />
+              {lang === "en"
+                ? `Demo Mode · ${demoOffsetDays > 0 ? `+${demoOffsetDays}` : demoOffsetDays}d`
+                : `Mode Demo · ${demoOffsetDays > 0 ? `+${demoOffsetDays}` : demoOffsetDays} hari`}
+            </span>
+          )}
         </header>
 
         {isReadOnlyDemo && (
@@ -1463,11 +1510,14 @@ export default function AIScreen({
         <ChatPanel
           state={state}
           activeMemberId={activeMemberId}
+          memberRole={memberRole}
+          demoOffsetDays={demoOffsetDays}
           now={now}
           thinking={thinking}
           readOnly={isReadOnlyDemo}
           onSend={handleSend}
           onOpenCalendar={() => setModal("calendar")}
+          onOpenSettings={onOpenSettings}
         />
       </div>
 

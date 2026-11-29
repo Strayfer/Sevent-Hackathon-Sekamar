@@ -1,19 +1,36 @@
 "use client";
 
 import { useState } from "react";
-import { CalendarDays, Check, Image as ImageIcon, ImageUp, PieChart, Plus, QrCode, Undo2 } from "lucide-react";
+import {
+  CalendarDays,
+  Check,
+  Copy,
+  FastForward,
+  Image as ImageIcon,
+  ImageUp,
+  ListChecks,
+  MessageCircle,
+  PieChart,
+  Plus,
+  QrCode,
+  SlidersHorizontal,
+  Undo2,
+} from "lucide-react";
 import { ChoreIcon, IconBadge } from "./ui";
 import { ConfirmPaidChoreModal, ManualModal, PatunganPayModal } from "./Modals";
 import { ProofLightbox, formatProofTimestamp } from "./ProofUI";
 import { CATEGORIES, budgetSnapshot, categoryTotals, currentMonthExpenses } from "@/lib/budget";
+import { getEffectiveNow, getOffsetDays, setOffsetDays } from "@/lib/clock";
 import { tr, useLang } from "@/lib/i18n";
 import {
   choreCostLabel,
   choreModeLabel,
   choreStatusLabel,
+  formatLongIndoDate,
   formatSejarahDate,
   getEffectiveAssignee,
   getLocalDateStr,
+  getShiftInfo,
   getSuccessionQueue,
   isIntervalTaskDue,
   turnLabel,
@@ -22,6 +39,7 @@ import { formatRp, shortHash } from "@/lib/format";
 import { cancelEntry, doneChore, setPatunganSharePaid } from "@/lib/actions";
 import { memberChartHex, memberNameColorClass } from "@/lib/memberColors";
 import { activePatunganBills } from "@/lib/patungan";
+import { buildWhatsAppDeepLink, formatDailyBriefingWhatsApp } from "@/lib/share";
 import { updateState } from "@/lib/storage";
 import type { AppState, Category, ChatCard, Chore, Expense, PatunganShare } from "@/lib/types";
 
@@ -294,11 +312,15 @@ export function ChoreActionButtons({
   chore,
   state,
   activeMemberId,
+  memberRole,
+  readOnly = false,
   nowDate,
 }: {
   chore: Chore;
   state: AppState;
   activeMemberId: string | null;
+  memberRole?: "admin" | "member";
+  readOnly?: boolean;
   nowDate: Date;
 }) {
   const lang = useLang();
@@ -310,8 +332,9 @@ export function ChoreActionButtons({
   const primaryBtn = isMine && (chore.mode === "event" || dueInterval);
   const hasCost = (chore.cost ?? 0) > 0;
 
-  const isAdmin = !!activeMemberId && activeMemberId === state.adminMemberId;
-  const canAct = !!effId && (isAdmin || isMine);
+  const isAdmin =
+    !readOnly && (memberRole ? memberRole === "admin" : !!activeMemberId && activeMemberId === state.adminMemberId);
+  const canAct = !readOnly && !!effId && (isAdmin || isMine);
 
   if (!canAct || chore.mode === "shift") return null;
 
@@ -325,7 +348,7 @@ export function ChoreActionButtons({
           onClick={() =>
             hasCost
               ? setConfirming(true)
-              : updateState((s) => doneChore(s, chore.id, activeMemberId, undefined, undefined, new Date()))
+              : updateState((s) => doneChore(s, chore.id, activeMemberId, undefined, undefined, getEffectiveNow(isAdmin)))
           }
           aria-label={
             hasCost
@@ -342,6 +365,7 @@ export function ChoreActionButtons({
           state={state}
           chore={chore}
           activeMemberId={activeMemberId}
+          memberRole={memberRole}
           onClose={() => setConfirming(false)}
         />
       )}
@@ -354,17 +378,25 @@ export default function ChatCardView({
   card,
   state,
   activeMemberId,
+  memberRole,
+  readOnly = false,
   now,
   onOpenCalendar,
+  onOpenSettings,
 }: {
   card: ChatCard;
   state: AppState;
   activeMemberId: string | null;
+  memberRole?: "admin" | "member";
+  readOnly?: boolean;
   now: number;
   onOpenCalendar?: () => void;
+  onOpenSettings?: () => void;
 }) {
+  const lang = useLang();
   const [paying, setPaying] = useState<{ bill: Expense; share: PatunganShare } | null>(null);
   const [manual, setManual] = useState(false);
+  const [copiedSummary, setCopiedSummary] = useState(false);
   const [lightbox, setLightbox] = useState<{
     src: string;
     title: string;
@@ -373,11 +405,14 @@ export default function ChatCardView({
     timestamp?: string;
     aiStatus?: string;
   } | null>(null);
-  const isAdmin = !!activeMemberId && activeMemberId === state.adminMemberId;
+  const isAdmin =
+    !readOnly && (memberRole ? memberRole === "admin" : !!activeMemberId && activeMemberId === state.adminMemberId);
   const nowDate = new Date(now);
   const todayStr = getLocalDateStr(nowDate);
+  const appOrigin = typeof window !== "undefined" ? window.location.origin : "";
 
   if (card.type === "manual_cta") {
+    if (readOnly) return null;
     return (
       <>
         <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3">
@@ -473,12 +508,12 @@ export default function ChatCardView({
           </div>
           {e.cancelled ? (
             <span className="text-[12px] text-subtle">Dibatalkan</span>
-          ) : isAdmin || e.paidBy === activeMemberId ? (
+          ) : !readOnly && (isAdmin || e.paidBy === activeMemberId) ? (
             <button
               type="button"
               className="btn btn-secondary btn-sm h-8 text-[12.5px]"
               onClick={() => {
-                if (!isAdmin && e.paidBy !== activeMemberId) return;
+                if (readOnly || (!isAdmin && e.paidBy !== activeMemberId)) return;
                 updateState((s) => cancelEntry(s, e.id, activeMemberId));
               }}
             >
@@ -540,71 +575,187 @@ export default function ChatCardView({
   }
 
   if (card.type === "chores") {
-    if (state.chores.length === 0) return null;
+    const dailySummaryText = formatDailyBriefingWhatsApp(state, now, appOrigin);
+    const dailySummaryWaHref = buildWhatsAppDeepLink(dailySummaryText);
+
+    async function copyDailySummary() {
+      try {
+        await navigator.clipboard.writeText(dailySummaryText);
+        setCopiedSummary(true);
+        window.setTimeout(() => setCopiedSummary(false), 2000);
+      } catch {
+        // clipboard unavailable
+      }
+    }
+
     return (
-      <ul className="mt-3 divide-y divide-[var(--line)] border-t border-line pt-1">
-        {state.chores.map((c) => {
-          const effId = getEffectiveAssignee(c, state.members, nowDate);
-          const isMine = !!effId && effId === activeMemberId;
-          const hasCost = (c.cost ?? 0) > 0;
-          const intervalDue = c.mode === "interval" && isIntervalTaskDue(c, todayStr);
-          const queue = getSuccessionQueue(c, state.members, nowDate);
-          const chainNames = queue.upcomingIds.map((id) => nm(state, id));
-          return (
-            <li key={c.id} className="flex flex-wrap items-center justify-between gap-2.5 py-2.5 last:pb-0">
-              <div className="flex min-w-0 flex-1 basis-48 items-start gap-2.5">
-                <IconBadge size="sm" tone={isMine ? "sage" : "default"}>
-                  <ChoreIcon name={c.name} size={14} />
-                </IconBadge>
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <p className="truncate text-[14px] font-medium text-fg">{c.name}</p>
-                    {hasCost && <span className="rp text-[12px] font-medium text-accent">{choreCostLabel(c)}</span>}
-                  </div>
-                  <p className="truncate text-[12.5px] text-muted">
-                    <span
-                      className={
-                        memberNameColorClass(state.members, effId, "")
-                          ? `font-medium ${memberNameColorClass(state.members, effId)}`
-                          : isMine
-                            ? "font-medium text-fg"
-                            : ""
-                      }
-                    >
-                      {turnLabel(effId, state.members, activeMemberId)}
-                    </span>
-                    <span className="text-subtle"> · {choreModeLabel(c)}</span>
-                    {c.mode === "shift" && (
-                      <span className="text-muted"> · {choreStatusLabel(c, state.members, nowDate)}</span>
-                    )}
-                    {c.mode === "interval" && (
-                      <span className={intervalDue ? " font-medium text-warn" : " text-subtle"}>
-                        {" "}
-                        · {choreStatusLabel(c, state.members, nowDate)}
-                      </span>
-                    )}
-                  </p>
-                  {chainNames.length > 0 && (
-                    <p className="mt-0.5 truncate text-[11.5px] text-subtle">
-                      Urutan lanjut:{" "}
-                      {queue.upcomingIds.map((id, j) => {
-                        const cls = memberNameColorClass(state.members, id, "");
-                        return (
-                          <span key={id}>
-                            {j > 0 ? " → " : ""}
-                            <span className={cls ? `font-medium ${cls}` : undefined}>{nm(state, id)}</span>
+      <div className="mt-3.5 rounded-xl border border-line bg-surface2/45 p-3.5">
+        {/* Card Header: Giliran Hari Ini + Formatted Date */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2.5">
+          <div className="flex items-center gap-2">
+            <IconBadge size="sm" tone="sage">
+              <ListChecks size={14} />
+            </IconBadge>
+            <div className="min-w-0">
+              <h4 className="text-[13.5px] font-semibold leading-tight text-fg">
+                {tr(lang, "Giliran Hari Ini", "Today's Turns")}
+              </h4>
+              <p className="text-[11.5px] text-muted">{formatLongIndoDate(todayStr)}</p>
+            </div>
+          </div>
+          {state.chores.length > 0 && (
+            <span className="rp rounded-full border border-line bg-surface px-2.5 py-0.5 text-[11px] font-medium text-muted">
+              {state.chores.length} {tr(lang, "tugas", "tasks")}
+            </span>
+          )}
+        </div>
+
+        {/* Body: Empty State CTA OR Task Rows */}
+        {state.chores.length === 0 ? (
+          <div className="py-5 text-center">
+            <p className="text-[13px] font-medium text-fg">
+              {tr(lang, "Belum ada tugas yang diatur", "No tasks configured yet")}
+            </p>
+            <p className="mt-1 text-[12px] text-muted">
+              {tr(
+                lang,
+                "Tambahkan piket bergilir, tugas rutin, atau giliran beli agar jadwal kamar berjalan otomatis.",
+                "Add rotating shifts, routine chores, or purchase turns to automate your room schedule.",
+              )}
+            </p>
+            {onOpenSettings && (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="btn btn-primary btn-sm mt-3 h-8 rounded-full px-3.5 text-xs"
+              >
+                <SlidersHorizontal size={13} />
+                {tr(lang, "Buka Pengaturan Kamar", "Open Room Settings")}
+              </button>
+            )}
+          </div>
+        ) : (
+          <>
+            <ul className="divide-y divide-[var(--line)]">
+              {state.chores.map((c) => {
+                const effId = getEffectiveAssignee(c, state.members, nowDate);
+                const isMine = !!effId && effId === activeMemberId;
+                const hasCost = (c.cost ?? 0) > 0;
+                const intervalDue = c.mode === "interval" && isIntervalTaskDue(c, todayStr);
+                const shiftInfo = c.mode === "shift" ? getShiftInfo(c, state.members, nowDate) : null;
+                const shiftLastDay = shiftInfo?.daysRemaining === 1;
+                const queue = getSuccessionQueue(c, state.members, nowDate);
+                const chainNames = queue.upcomingIds.map((id) => nm(state, id));
+                const statusBadgeCls = intervalDue
+                  ? "bg-warn-soft text-warn"
+                  : shiftLastDay
+                    ? "bg-accent-soft text-accent"
+                    : "bg-surface text-muted ring-1 ring-inset ring-[var(--line)]";
+
+                return (
+                  <li key={c.id} className="flex flex-wrap items-center justify-between gap-2.5 py-2.5 first:pt-2.5 last:pb-1">
+                    <div className="flex min-w-0 flex-1 basis-48 items-start gap-2.5">
+                      <IconBadge size="sm" tone={isMine ? "sage" : "default"}>
+                        <ChoreIcon name={c.name} size={14} />
+                      </IconBadge>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="truncate text-[13.5px] font-medium text-fg">{c.name}</p>
+                          {hasCost && (
+                            <span className="rp rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent">
+                              {choreCostLabel(c)}
+                            </span>
+                          )}
+                          <span className={`rounded-full px-2 py-0.5 text-[10.5px] font-medium ${statusBadgeCls}`}>
+                            {choreStatusLabel(c, state.members, nowDate)}
                           </span>
-                        );
-                      })}
-                    </p>
-                  )}
-                </div>
-              </div>
-              <ChoreActionButtons chore={c} state={state} activeMemberId={activeMemberId} nowDate={nowDate} />
-            </li>
-          );
-        })}
-      </ul>
+                        </div>
+                        <p className="mt-0.5 truncate text-[12px] text-muted">
+                          <span
+                            className={
+                              memberNameColorClass(state.members, effId, "")
+                                ? `font-medium ${memberNameColorClass(state.members, effId)}`
+                                : isMine
+                                  ? "font-medium text-fg"
+                                  : ""
+                            }
+                          >
+                            {turnLabel(effId, state.members, activeMemberId)}
+                          </span>
+                          <span className="text-subtle"> · {choreModeLabel(c)}</span>
+                        </p>
+                        {chainNames.length > 0 && (
+                          <p className="mt-0.5 truncate text-[11px] text-subtle">
+                            {tr(lang, "Urutan lanjut:", "Up next:")}{" "}
+                            {queue.upcomingIds.map((id, j) => {
+                              const cls = memberNameColorClass(state.members, id, "");
+                              return (
+                                <span key={id}>
+                                  {j > 0 ? " → " : ""}
+                                  <span className={cls ? `font-medium ${cls}` : undefined}>{nm(state, id)}</span>
+                                </span>
+                              );
+                            })}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                      <ChoreActionButtons
+                        chore={c}
+                        state={state}
+                        activeMemberId={activeMemberId}
+                        memberRole={memberRole}
+                        readOnly={readOnly}
+                        nowDate={nowDate}
+                      />
+                      {c.mode === "shift" && isAdmin && !readOnly && shiftInfo && (
+                        <button
+                          type="button"
+                          onClick={() => setOffsetDays(getOffsetDays() + shiftInfo.daysRemaining)}
+                          title={tr(
+                            lang,
+                            `Maju +${shiftInfo.daysRemaining} hari ke pergantian berikutnya`,
+                            `Jump +${shiftInfo.daysRemaining} days to next handoff`,
+                          )}
+                          className="btn btn-secondary btn-sm h-7 rounded-full px-2.5 text-[11px]"
+                        >
+                          <FastForward size={11} />
+                          <span>{tr(lang, "Lompat ke giliran berikutnya", "Jump to next turn")}</span>
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+
+            {/* Footer: Send Summary to WA + Copy Text */}
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2.5">
+              <a
+                href={dailySummaryWaHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex h-7 items-center gap-1.5 rounded-full border border-emerald-600/30 bg-emerald-50 px-2.5 text-[11.5px] font-medium text-emerald-700 transition-colors hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-400 dark:hover:bg-emerald-500/20"
+              >
+                <MessageCircle size={12} />
+                {tr(lang, "Kirim Ringkasan ke WA", "Send Summary to WA")}
+              </a>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm h-7 rounded-full px-2.5 text-[11.5px]"
+                onClick={() => void copyDailySummary()}
+              >
+                {copiedSummary ? <Check size={12} className="text-ok" /> : <Copy size={12} />}
+                <span className={copiedSummary ? "text-ok" : ""}>
+                  {copiedSummary ? tr(lang, "Tersalin", "Copied") : tr(lang, "Salin Teks", "Copy Text")}
+                </span>
+              </button>
+            </div>
+          </>
+        )}
+      </div>
     );
   }
 
@@ -653,12 +804,12 @@ export default function ChatCardView({
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
                   <span className="rp font-medium text-fg">{e.amount > 0 ? formatRp(e.amount) : "Gratis"}</span>
-                  {(isAdmin || e.paidBy === activeMemberId) && (
+                  {!readOnly && (isAdmin || e.paidBy === activeMemberId) && (
                     <button
                       type="button"
                       className="btn btn-ghost btn-sm h-7 px-1.5 text-[12px] text-subtle hover:text-bad"
                       onClick={() => {
-                        if (!isAdmin && e.paidBy !== activeMemberId) return;
+                        if (readOnly || (!isAdmin && e.paidBy !== activeMemberId)) return;
                         updateState((s) => cancelEntry(s, e.id, activeMemberId));
                       }}
                       aria-label={`Batalkan ${e.title}`}
@@ -719,7 +870,7 @@ export default function ChatCardView({
                       <div className="flex items-center gap-1.5">
                         {sh.paid ? (
                           <span className="rounded-full bg-ok-soft px-2 py-0.5 text-[11px] font-medium text-ok">Lunas</span>
-                        ) : (
+                        ) : !readOnly ? (
                           <>
                             {payer?.qris && (
                               <button
@@ -743,6 +894,10 @@ export default function ChatCardView({
                               Tandai Lunas
                             </button>
                           </>
+                        ) : (
+                          <span className="rounded-full bg-warn-soft px-2 py-0.5 text-[11px] font-medium text-warn">
+                            Belum bayar
+                          </span>
                         )}
                       </div>
                     </li>
@@ -775,7 +930,14 @@ export default function ChatCardView({
               <p className="text-[12px] text-subtle">{it.detail}</p>
             </div>
             {chore && (
-              <ChoreActionButtons chore={chore} state={state} activeMemberId={activeMemberId} nowDate={nowDate} />
+              <ChoreActionButtons
+                chore={chore}
+                state={state}
+                activeMemberId={activeMemberId}
+                memberRole={memberRole}
+                readOnly={readOnly}
+                nowDate={nowDate}
+              />
             )}
           </li>
         );

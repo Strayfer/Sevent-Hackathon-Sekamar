@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
+  CalendarClock,
   Check,
   CheckCircle2,
   CircleAlert,
@@ -14,6 +15,7 @@ import {
   Mic,
   MicOff,
   Paperclip,
+  RotateCcw,
   Volume2,
   VolumeX,
   X,
@@ -32,10 +34,18 @@ import {
 } from "@/lib/a11y";
 import { buildLiveSitrep } from "@/lib/actions";
 import { formatRp } from "@/lib/format";
+import { getOffsetDays, setOffsetDays } from "@/lib/clock";
 import { tr, useLang } from "@/lib/i18n";
 import { compressReceiptImage, proofMeta } from "@/lib/image";
 import { memberNameColorClass } from "@/lib/memberColors";
-import { choreCostLabel, choreModeLabel, choreStatusLabel, getLocalDateStr, isIntervalTaskDue } from "@/lib/rotation";
+import {
+  choreCostLabel,
+  choreModeLabel,
+  choreStatusLabel,
+  formatShortIndoDate,
+  getLocalDateStr,
+  isIntervalTaskDue,
+} from "@/lib/rotation";
 import { buildWhatsAppDeepLink, formatDailyBriefingWhatsApp } from "@/lib/share";
 import type { AppState, ProofMeta, VerifyReceiptResult } from "@/lib/types";
 
@@ -83,14 +93,19 @@ const QUICK_REPLIES_EN: { label: string; icon: React.ReactNode }[] = [
 export default function ChatPanel({
   state,
   activeMemberId,
+  memberRole = "member",
+  demoOffsetDays = 0,
   now,
   thinking,
   readOnly = false,
   onSend,
   onOpenCalendar,
+  onOpenSettings,
 }: {
   state: AppState;
   activeMemberId: string | null;
+  memberRole?: "admin" | "member";
+  demoOffsetDays?: number;
   now: number;
   thinking: boolean;
   readOnly?: boolean;
@@ -101,6 +116,7 @@ export default function ChatPanel({
     ocrResult: VerifyReceiptResult | null,
   ) => Promise<boolean>;
   onOpenCalendar: () => void;
+  onOpenSettings: () => void;
 }) {
   const lang = useLang();
   const quickReplies = lang === "en" ? QUICK_REPLIES_EN : QUICK_REPLIES_ID;
@@ -322,6 +338,8 @@ export default function ChatPanel({
                               chore={c}
                               state={state}
                               activeMemberId={activeMemberId}
+                              memberRole={memberRole}
+                              readOnly={readOnly}
                               nowDate={nowDate}
                             />
                           )}
@@ -511,8 +529,11 @@ export default function ChatPanel({
                         card={m.card}
                         state={state}
                         activeMemberId={activeMemberId}
+                        memberRole={memberRole}
+                        readOnly={readOnly}
                         now={now}
                         onOpenCalendar={onOpenCalendar}
+                        onOpenSettings={onOpenSettings}
                       />
                     )}
                   </div>
@@ -616,6 +637,50 @@ export default function ChatPanel({
               <button type="button" onClick={toggleMic} className="underline">
                 Selesai
               </button>
+            </div>
+          )}
+
+          {!readOnly && memberRole === "admin" && (
+            <div
+              className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-surface px-3 py-1.5 text-xs shadow-xs"
+              aria-label={tr(lang, "Kontrol Waktu Demo", "Demo Time Controls")}
+            >
+              <div className="flex min-w-0 items-center gap-1.5">
+                <CalendarClock size={14} className="shrink-0 text-amber-500" />
+                <span className="hidden font-medium text-muted sm:inline">
+                  {tr(lang, "Kontrol Waktu Demo:", "Demo Time:")}
+                </span>
+                <span className="rp truncate font-semibold text-fg">{formatShortIndoDate(todayStr)}</span>
+                {demoOffsetDays !== 0 && (
+                  <span className="rp rounded-full bg-warn-soft px-2 py-0.5 text-[10.5px] font-semibold text-warn">
+                    {demoOffsetDays > 0 ? `+${demoOffsetDays}` : demoOffsetDays} {tr(lang, "hari", "d")}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1">
+                {([-7, -1, 1, 7] as const).map((delta) => (
+                  <button
+                    key={delta}
+                    type="button"
+                    onClick={() => setOffsetDays(getOffsetDays() + delta)}
+                    className="btn btn-secondary btn-sm rp h-6 rounded-lg px-2 text-[11px]"
+                    title={tr(lang, `Geser ${delta > 0 ? `+${delta}` : delta} hari`, `Shift ${delta} days`)}
+                  >
+                    {delta > 0 ? `+${delta}` : delta}
+                  </button>
+                ))}
+                {demoOffsetDays !== 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setOffsetDays(0)}
+                    className="btn btn-ghost btn-sm h-6 rounded-lg px-2 text-[11px] font-medium text-accent hover:bg-accent-soft"
+                  >
+                    <RotateCcw size={11} />
+                    {tr(lang, "Hari Ini", "Today")}
+                  </button>
+                )}
+              </div>
             </div>
           )}
 

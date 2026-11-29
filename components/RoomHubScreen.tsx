@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import {
   Check,
+  CheckCircle2,
   ChevronRight,
   CircleAlert,
   Home,
@@ -15,6 +16,7 @@ import {
   ShieldCheck,
   Sun,
   Users,
+  X,
 } from "lucide-react";
 import { Avatar, Logo } from "./ui";
 import A11yMenu from "./A11yMenu";
@@ -29,12 +31,16 @@ const ROOM_TYPES: RoomType[] = ["Kost", "Asrama", "Kontrakan", "Apartemen"];
 export default function RoomHubScreen({
   profile,
   initialInviteToken,
+  toast,
+  onDismissToast,
   onProfileUpdated,
   onEnterRoom,
   onSignOut,
 }: {
   profile: UserProfile;
   initialInviteToken?: string | null;
+  toast?: { message: string; tone?: "ok" | "warn" } | null;
+  onDismissToast?: () => void;
   onProfileUpdated: (next: UserProfile) => void;
   onEnterRoom: (
     room: AppState,
@@ -302,6 +308,36 @@ export default function RoomHubScreen({
             {tr(lang, "Gabung", "Join Room")}
           </button>
         </div>
+
+        {toast && (
+          <div
+            role="status"
+            className={`animate-rise mt-4 flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-xs font-medium ${
+              toast.tone === "warn"
+                ? "border-amber-500/30 bg-warn-soft text-warn"
+                : "border-emerald-500/30 bg-ok-soft text-ok"
+            }`}
+          >
+            <span className="flex items-center gap-2">
+              {toast.tone === "warn" ? (
+                <CircleAlert size={14} className="shrink-0" />
+              ) : (
+                <CheckCircle2 size={14} className="shrink-0" />
+              )}
+              <span>{toast.message}</span>
+            </span>
+            {onDismissToast && (
+              <button
+                type="button"
+                onClick={onDismissToast}
+                className="rounded-full p-0.5 opacity-80 transition-opacity hover:opacity-100"
+                aria-label="Tutup notifikasi"
+              >
+                <X size={13} />
+              </button>
+            )}
+          </div>
+        )}
 
         {err && (
           <p className="mt-4 flex items-start gap-2 rounded-xl bg-bad-soft px-3 py-2 text-xs text-bad" role="alert">

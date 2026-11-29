@@ -566,8 +566,7 @@ export function swapChore(
 }
 
 /** Toggle away state; with `announce`, report turns that shifted because the member is away. */
-export function setAway(s: AppState, memberId: string, away: boolean, announce = false): AppState {
-  const now = new Date();
+export function setAway(s: AppState, memberId: string, away: boolean, announce = false, now: Date = new Date()): AppState {
   const members = s.members.map((m) => (m.id === memberId ? { ...m, away } : m));
   let next: AppState = { ...s, members };
   if (!announce) return next;
