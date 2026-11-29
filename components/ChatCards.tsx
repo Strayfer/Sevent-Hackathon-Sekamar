@@ -1,0 +1,781 @@
+"use client";
+
+import { useState } from "react";
+import { CalendarDays, Check, Image as ImageIcon, ImageUp, PieChart, Plus, QrCode, Undo2 } from "lucide-react";
+import { ChoreIcon, IconBadge } from "./ui";
+import { ConfirmPaidChoreModal, ManualModal, PatunganPayModal } from "./Modals";
+import { ProofLightbox, formatProofTimestamp } from "./ProofUI";
+import SwapTurnDropdown from "./SwapTurnDropdown";
+import { CATEGORIES, budgetSnapshot, categoryTotals, currentMonthExpenses } from "@/lib/budget";
+import {
+  choreCostLabel,
+  choreModeLabel,
+  choreStatusLabel,
+  formatSejarahDate,
+  getEffectiveAssignee,
+  getLocalDateStr,
+  getSuccessionQueue,
+  isIntervalTaskDue,
+  turnLabel,
+} from "@/lib/rotation";
+import { formatRp, shortHash } from "@/lib/format";
+import { cancelEntry, doneChore, setPatunganSharePaid } from "@/lib/actions";
+import { memberChartHex, memberNameColorClass } from "@/lib/memberColors";
+import { activePatunganBills } from "@/lib/patungan";
+import { updateState } from "@/lib/storage";
+import type { AppState, Category, ChatCard, Chore, Expense, PatunganShare } from "@/lib/types";
+
+const nm = (s: AppState, id: string | null | undefined) =>
+  s.members.find((m) => m.id === id)?.name ?? "Penghuni";
+
+const CATEGORY_HEX: Record<Category, string> = {
+  Air: "#0ea5e9",
+  Listrik: "#f59e0b",
+  Pangan: "#f97316",
+  Kebersihan: "#10b981",
+  Lainnya: "#8b5cf6",
+};
+
+interface DonutSlice {
+  id: string;
+  label: string;
+  amount: number;
+  pct: number;
+  hex: string;
+  textCls?: string;
+}
+
+/** Pure-SVG interactive Donut/Pie Chart card with Per Kategori | Per Penghuni toggle. */
+function BudgetChartCard({ state, now }: { state: AppState; now: number }) {
+  const [mode, setMode] = useState<"kategori" | "penghuni">("kategori");
+  const [activeId, setActiveId] = useState<string | null>(null);
+
+  const monthEntries = currentMonthExpenses(state.expenses, now).filter((e) => e.amount > 0);
+  const bSnap = budgetSnapshot(state.expenses, state.room.budget, now);
+  const total = bSnap.total;
+  const target = state.room.budget > 0 ? state.room.budget : 0;
+  const clampedPct = Math.max(0, Math.min(100, bSnap.pct));
+
+  const slices: DonutSlice[] = (() => {
+    if (total <= 0) return [];
+    if (mode === "kategori") {
+      const catTotals = categoryTotals(state.expenses, now);
+      return CATEGORIES.filter((cat) => catTotals[cat] > 0)
+        .map((cat) => ({
+          id: cat,
+          label: cat,
+          amount: catTotals[cat],
+          pct: Math.round((catTotals[cat] / total) * 100),
+          hex: CATEGORY_HEX[cat],
+        }))
+        .sort((a, b) => b.amount - a.amount);
+    }
+    const byMember = new Map<string, number>();
+    for (const e of monthEntries) {
+      byMember.set(e.paidBy, (byMember.get(e.paidBy) ?? 0) + e.amount);
+    }
+    return Array.from(byMember.entries())
+      .filter(([, amt]) => amt > 0)
+      .map(([memberId, amount], idx) => {
+        const member = state.members.find((m) => m.id === memberId);
+        return {
+          id: memberId,
+          label: member?.name ?? "Penghuni",
+          amount,
+          pct: Math.round((amount / total) * 100),
+          hex: memberChartHex(member, idx),
+          textCls: memberNameColorClass(state.members, memberId, ""),
+        };
+      })
+      .sort((a, b) => b.amount - a.amount);
+  })();
+
+  const activeSlice = slices.find((s) => s.id === activeId) ?? null;
+
+  const radius = 56;
+  const circumference = 2 * Math.PI * radius;
+  const segments = slices.reduce<Array<DonutSlice & { dashLen: number; offset: number }>>((acc, slice) => {
+    const prevUsed = acc.reduce((sum, item) => sum + item.dashLen, 0);
+    const dashLen = total > 0 ? (slice.amount / total) * circumference : 0;
+    acc.push({ ...slice, dashLen, offset: prevUsed });
+    return acc;
+  }, []);
+
+  const barGrad =
+    bSnap.status === "lewat"
+      ? "from-rose-500 to-red-600"
+      : bSnap.status === "hampir"
+        ? "from-amber-400 to-orange-500"
+        : "from-emerald-500 to-teal-500";
+
+  return (
+    <div className="mt-3.5 border-t border-line pt-3.5">
+      {/* Header + Segmented Toggle */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 text-xs font-semibold text-fg">
+          <PieChart size={14} className="text-accent" />
+          <span>Grafik Pengeluaran Bulan Ini</span>
+        </div>
+        <div
+          className="inline-flex rounded-lg border border-line bg-surface2 p-0.5"
+          role="tablist"
+          aria-label="Mode tampilan grafik pengeluaran"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "kategori"}
+            onClick={() => {
+              setMode("kategori");
+              setActiveId(null);
+            }}
+            className={`rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
+              mode === "kategori" ? "bg-surface text-fg shadow-xs" : "text-muted hover:text-fg"
+            }`}
+          >
+            Per Kategori
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "penghuni"}
+            onClick={() => {
+              setMode("penghuni");
+              setActiveId(null);
+            }}
+            className={`rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
+              mode === "penghuni" ? "bg-surface text-fg shadow-xs" : "text-muted hover:text-fg"
+            }`}
+          >
+            Per Penghuni
+          </button>
+        </div>
+      </div>
+
+      {/* Budget Progress Bar */}
+      {target > 0 && (
+        <div className="mt-3 rounded-xl border border-line bg-surface2 px-3 py-2.5">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="rp text-muted">
+              <strong className="font-semibold text-fg">{formatRp(total)}</strong> / {formatRp(target)}
+            </span>
+            <span
+              className={`rp font-semibold ${
+                bSnap.status === "lewat" ? "text-bad" : bSnap.status === "hampir" ? "text-warn" : "text-ok"
+              }`}
+            >
+              {bSnap.pct}%
+            </span>
+          </div>
+          <div
+            className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-surface"
+            role="progressbar"
+            aria-valuenow={clampedPct}
+            aria-valuemin={0}
+            aria-valuemax={100}
+          >
+            <div className={`h-full rounded-full bg-gradient-to-r ${barGrad}`} style={{ width: `${clampedPct}%` }} />
+          </div>
+        </div>
+      )}
+
+      {/* Donut Chart + Legend OR Clean Empty State */}
+      {total <= 0 ? (
+        <div className="mt-3 rounded-xl border border-dashed border-line bg-surface2/60 px-4 py-6 text-center">
+          <p className="text-[13px] font-medium text-muted">Belum ada pengeluaran tercatat bulan ini</p>
+          <p className="mt-1 text-xs text-subtle">
+            Selesaikan tugas berbayar atau catat transaksi untuk melihat rincian grafik otomatis.
+          </p>
+        </div>
+      ) : (
+        <div className="mt-3.5 flex flex-col items-center gap-4 sm:flex-row sm:items-center">
+          {/* Pure-SVG Interactive Donut */}
+          <div className="relative h-40 w-40 shrink-0">
+            <svg viewBox="0 0 160 160" className="h-full w-full -rotate-90" role="img" aria-label="Diagram donat pengeluaran">
+              <circle
+                cx="80"
+                cy="80"
+                r={radius}
+                fill="none"
+                stroke="var(--surface2)"
+                strokeWidth="22"
+              />
+              {segments.map((seg) => {
+                const isSelected = activeId === seg.id;
+                const dimmed = activeId !== null && !isSelected;
+                const gap = segments.length > 1 ? 1.5 : 0;
+                const visibleLen = Math.max(0.5, seg.dashLen - gap);
+                return (
+                  <circle
+                    key={seg.id}
+                    cx="80"
+                    cy="80"
+                    r={radius}
+                    fill="none"
+                    stroke={seg.hex}
+                    strokeWidth={isSelected ? 25 : 22}
+                    strokeDasharray={`${visibleLen} ${circumference}`}
+                    strokeDashoffset={-seg.offset}
+                    opacity={dimmed ? 0.35 : 1}
+                    className="cursor-pointer transition-all duration-200"
+                    onMouseEnter={() => setActiveId(seg.id)}
+                    onMouseLeave={() => setActiveId(null)}
+                    onClick={() => setActiveId((cur) => (cur === seg.id ? null : seg.id))}
+                  />
+                );
+              })}
+            </svg>
+            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-4 text-center">
+              <span className="max-w-full truncate text-[10.5px] font-medium text-subtle">
+                {activeSlice ? activeSlice.label : "Total Bulan Ini"}
+              </span>
+              <span className="rp mt-0.5 text-[13px] font-semibold leading-tight text-fg">
+                {formatRp(activeSlice ? activeSlice.amount : total)}
+              </span>
+              {activeSlice && (
+                <span className="rp text-[11px] font-medium text-accent">{activeSlice.pct}%</span>
+              )}
+            </div>
+          </div>
+
+          {/* Interactive Legend Rows */}
+          <ul className="flex w-full min-w-0 flex-1 flex-col gap-1.5">
+            {slices.map((s) => {
+              const isSelected = activeId === s.id;
+              return (
+                <li key={s.id}>
+                  <button
+                    type="button"
+                    onMouseEnter={() => setActiveId(s.id)}
+                    onMouseLeave={() => setActiveId(null)}
+                    onClick={() => setActiveId((cur) => (cur === s.id ? null : s.id))}
+                    className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] transition-colors ${
+                      isSelected ? "bg-surface2 ring-1 ring-inset ring-[var(--line-strong)]" : "hover:bg-surface2/70"
+                    }`}
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span
+                        className="h-2.5 w-2.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: s.hex }}
+                        aria-hidden="true"
+                      />
+                      <span className={`truncate font-medium ${s.textCls || "text-fg"}`}>{s.label}</span>
+                    </span>
+                    <span className="rp flex shrink-0 items-center gap-2">
+                      <span className="font-semibold text-fg">{formatRp(s.amount)}</span>
+                      <span className="w-9 text-right text-[11.5px] text-subtle">{s.pct}%</span>
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Compact h-8 action controls shared across ChatCards and the Live Sitrep card:
+ * - shift: Tukar ONLY (continuous daily reminder until durationDays expires)
+ * - interval / event: free tasks complete immediately; paid tasks (cost > 0) open ConfirmPaidChoreModal
+ */
+export function ChoreActionButtons({
+  chore,
+  state,
+  activeMemberId,
+  nowDate,
+}: {
+  chore: Chore;
+  state: AppState;
+  activeMemberId: string | null;
+  nowDate: Date;
+}) {
+  const [confirming, setConfirming] = useState(false);
+  const effId = getEffectiveAssignee(chore, state.members, nowDate);
+  const isMine = !!effId && effId === activeMemberId;
+  const todayStr = getLocalDateStr(nowDate);
+  const dueInterval = chore.mode === "interval" && isIntervalTaskDue(chore, todayStr);
+  const primaryBtn = isMine && (chore.mode === "event" || dueInterval);
+  const hasCost = (chore.cost ?? 0) > 0;
+
+  const isAdmin = !!activeMemberId && activeMemberId === state.adminMemberId;
+  const canAct = !!effId && (isAdmin || isMine);
+
+  if (!canAct) return null;
+
+  return (
+    <>
+      <div className="flex shrink-0 items-center gap-1.5">
+        {chore.mode !== "shift" && (
+          <button
+            type="button"
+            className={`btn btn-sm h-8 text-[12.5px] ${primaryBtn ? "btn-primary" : "btn-secondary"}`}
+            disabled={!effId}
+            onClick={() =>
+              hasCost
+                ? setConfirming(true)
+                : updateState((s) => doneChore(s, chore.id, activeMemberId, undefined, undefined, new Date()))
+            }
+            aria-label={hasCost ? `Unggah bukti untuk ${chore.name}` : `Tandai ${chore.name} selesai`}
+          >
+            {hasCost ? <ImageUp size={13} /> : <Check size={13} />}
+            {hasCost ? "Unggah Bukti" : "Selesai"}
+          </button>
+        )}
+        <SwapTurnDropdown
+          chore={chore}
+          state={state}
+          activeMemberId={activeMemberId}
+          nowDate={nowDate}
+          variant="secondary"
+          disabled={!effId}
+        />
+      </div>
+      {confirming && (
+        <ConfirmPaidChoreModal
+          state={state}
+          chore={chore}
+          activeMemberId={activeMemberId}
+          onClose={() => setConfirming(false)}
+        />
+      )}
+    </>
+  );
+}
+
+/** Sleek, tight interactive rows embedded cleanly inside elevated AI response cards. */
+export default function ChatCardView({
+  card,
+  state,
+  activeMemberId,
+  now,
+  onOpenCalendar,
+}: {
+  card: ChatCard;
+  state: AppState;
+  activeMemberId: string | null;
+  now: number;
+  onOpenCalendar?: () => void;
+}) {
+  const [paying, setPaying] = useState<{ bill: Expense; share: PatunganShare } | null>(null);
+  const [manual, setManual] = useState(false);
+  const [lightbox, setLightbox] = useState<{
+    src: string;
+    title: string;
+    amount?: number;
+    uploaderName?: string;
+    timestamp?: string;
+    aiStatus?: string;
+  } | null>(null);
+  const isAdmin = !!activeMemberId && activeMemberId === state.adminMemberId;
+  const nowDate = new Date(now);
+  const todayStr = getLocalDateStr(nowDate);
+
+  if (card.type === "manual_cta") {
+    return (
+      <>
+        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3">
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm h-8 text-[12.5px]"
+            disabled={state.members.length === 0}
+            onClick={() => setManual(true)}
+          >
+            <Plus size={14} />
+            Catat Aktivitas
+          </button>
+        </div>
+        {manual && <ManualModal state={state} activeMemberId={activeMemberId} onClose={() => setManual(false)} />}
+      </>
+    );
+  }
+
+  if (card.type === "calendar_cta") {
+    return (
+      <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3">
+        <button
+          type="button"
+          className="btn btn-primary btn-sm h-8 text-[12.5px]"
+          onClick={() => onOpenCalendar?.()}
+        >
+          <CalendarDays size={14} />
+          Buka Kalender
+        </button>
+      </div>
+    );
+  }
+
+  if (card.type === "entry") {
+    const e = state.expenses.find((x) => x.id === card.expenseId);
+    if (!e) {
+      return (
+        <div className="mt-3 border-t border-line pt-2.5 text-[12px] text-subtle">
+          Catatan dibatalkan dan dihapus dari Sejarah.
+        </div>
+      );
+    }
+    const proofSrc = e.proofImageUrl ?? e.proofImage;
+    return (
+      <>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3 text-[13px]">
+          <div className={`min-w-0 flex-1 ${e.cancelled ? "text-subtle line-through" : ""}`}>
+            <span className="font-medium text-fg">{e.title}</span>
+            <span className="text-subtle"> · </span>
+            <span className="rp font-medium text-fg">{e.amount > 0 ? formatRp(e.amount) : "Gratis"}</span>
+            <span className="text-[12.5px] text-subtle">
+              {" "}
+              ({e.category} ·{" "}
+              <span
+                className={
+                  memberNameColorClass(state.members, e.paidBy, "")
+                    ? `font-medium ${memberNameColorClass(state.members, e.paidBy)}`
+                    : undefined
+                }
+              >
+                {nm(state, e.paidBy)}
+              </span>
+              )
+            </span>
+            {proofSrc ? (
+              <button
+                type="button"
+                className="ml-2 inline-flex items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent hover:underline"
+                onClick={() =>
+                  setLightbox({
+                    src: proofSrc,
+                    title: e.title,
+                    amount: e.amount,
+                    uploaderName: nm(state, e.paidBy),
+                    timestamp: formatProofTimestamp(e.createdAt),
+                    aiStatus: e.ocrSummary,
+                  })
+                }
+              >
+                <ImageIcon size={11} />
+                Lihat Bukti
+              </button>
+            ) : e.amount > 0 ? (
+              <span className="ml-2 rounded-full bg-surface2 px-2 py-0.5 text-[10.5px] text-subtle">Tanpa bukti</span>
+            ) : (
+              e.receipt && (
+                <span className="text-[12px] text-subtle">
+                  {" "}
+                  · bukti <span className="rp">{shortHash(e.receipt.hash)}</span>
+                </span>
+              )
+            )}
+          </div>
+          {e.cancelled ? (
+            <span className="text-[12px] text-subtle">Dibatalkan</span>
+          ) : isAdmin || e.paidBy === activeMemberId ? (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm h-8 text-[12.5px]"
+              onClick={() => {
+                if (!isAdmin && e.paidBy !== activeMemberId) return;
+                updateState((s) => cancelEntry(s, e.id, activeMemberId));
+              }}
+            >
+              <Undo2 size={13} />
+              Batalkan
+            </button>
+          ) : null}
+        </div>
+        {lightbox && (
+          <ProofLightbox
+            src={lightbox.src}
+            title={lightbox.title}
+            amount={lightbox.amount}
+            uploaderName={lightbox.uploaderName}
+            timestamp={lightbox.timestamp}
+            aiStatus={lightbox.aiStatus}
+            onClose={() => setLightbox(null)}
+          />
+        )}
+      </>
+    );
+  }
+
+  if (card.type === "budget_chart") {
+    return <BudgetChartCard state={state} now={now} />;
+  }
+
+  if (card.type === "budget") {
+    if (card.target <= 0) return null;
+    const clampedPct = Math.max(0, Math.min(100, card.pct));
+    const grad =
+      card.status === "lewat"
+        ? "from-rose-500 to-red-600"
+        : card.status === "hampir"
+          ? "from-amber-400 to-orange-500"
+          : "from-emerald-500 to-teal-500";
+    return (
+      <div className="mt-3 border-t border-line pt-3">
+        <div className="flex items-center justify-between gap-2 text-[12.5px]">
+          <span className="rp text-muted">
+            <strong className="font-medium text-fg">{formatRp(card.total)}</strong> / {formatRp(card.target)}
+          </span>
+          <span className="rp font-semibold text-fg">{card.pct}%</span>
+        </div>
+        <div
+          className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-surface2"
+          role="progressbar"
+          aria-valuenow={clampedPct}
+          aria-valuemin={0}
+          aria-valuemax={100}
+        >
+          <div
+            className={`h-full rounded-full bg-gradient-to-r ${grad}`}
+            style={{ width: `${clampedPct}%` }}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  if (card.type === "chores") {
+    if (state.chores.length === 0) return null;
+    return (
+      <ul className="mt-3 divide-y divide-[var(--line)] border-t border-line pt-1">
+        {state.chores.map((c) => {
+          const effId = getEffectiveAssignee(c, state.members, nowDate);
+          const isMine = !!effId && effId === activeMemberId;
+          const hasCost = (c.cost ?? 0) > 0;
+          const intervalDue = c.mode === "interval" && isIntervalTaskDue(c, todayStr);
+          const queue = getSuccessionQueue(c, state.members, nowDate);
+          const chainNames = queue.upcomingIds.map((id) => nm(state, id));
+          return (
+            <li key={c.id} className="flex flex-wrap items-center justify-between gap-2.5 py-2.5 last:pb-0">
+              <div className="flex min-w-0 flex-1 basis-48 items-start gap-2.5">
+                <IconBadge size="sm" tone={isMine ? "sage" : "default"}>
+                  <ChoreIcon name={c.name} size={14} />
+                </IconBadge>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <p className="truncate text-[14px] font-medium text-fg">{c.name}</p>
+                    {hasCost && <span className="rp text-[12px] font-medium text-accent">{choreCostLabel(c)}</span>}
+                  </div>
+                  <p className="truncate text-[12.5px] text-muted">
+                    <span
+                      className={
+                        memberNameColorClass(state.members, effId, "")
+                          ? `font-medium ${memberNameColorClass(state.members, effId)}`
+                          : isMine
+                            ? "font-medium text-fg"
+                            : ""
+                      }
+                    >
+                      {turnLabel(effId, state.members, activeMemberId)}
+                    </span>
+                    <span className="text-subtle"> · {choreModeLabel(c)}</span>
+                    {c.mode === "shift" && (
+                      <span className="text-muted"> · {choreStatusLabel(c, state.members, nowDate)}</span>
+                    )}
+                    {c.mode === "interval" && (
+                      <span className={intervalDue ? " font-medium text-warn" : " text-subtle"}>
+                        {" "}
+                        · {choreStatusLabel(c, state.members, nowDate)}
+                      </span>
+                    )}
+                  </p>
+                  {chainNames.length > 0 && (
+                    <p className="mt-0.5 truncate text-[11.5px] text-subtle">
+                      Urutan lanjut:{" "}
+                      {queue.upcomingIds.map((id, j) => {
+                        const cls = memberNameColorClass(state.members, id, "");
+                        return (
+                          <span key={id}>
+                            {j > 0 ? " → " : ""}
+                            <span className={cls ? `font-medium ${cls}` : undefined}>{nm(state, id)}</span>
+                          </span>
+                        );
+                      })}
+                    </p>
+                  )}
+                </div>
+              </div>
+              <ChoreActionButtons chore={c} state={state} activeMemberId={activeMemberId} nowDate={nowDate} />
+            </li>
+          );
+        })}
+      </ul>
+    );
+  }
+
+  if (card.type === "sejarah") {
+    const entries = currentMonthExpenses(state.expenses, now).slice().reverse().slice(0, 6);
+    if (entries.length === 0) return null;
+    return (
+      <>
+        <ul className="mt-3 divide-y divide-[var(--line)] border-t border-line pt-1">
+          {entries.map((e) => {
+            const proofSrc = e.proofImageUrl ?? e.proofImage;
+            return (
+              <li key={e.id} className="flex flex-wrap items-center justify-between gap-2 py-2 last:pb-0 text-[13px]">
+                <div className="min-w-0 flex-1">
+                  <span className="font-medium text-fg">{e.title}</span>
+                  <span className="text-subtle"> · </span>
+                  <span
+                    className={
+                      memberNameColorClass(state.members, e.paidBy, "")
+                        ? `font-medium ${memberNameColorClass(state.members, e.paidBy)}`
+                        : "text-muted"
+                    }
+                  >
+                    {nm(state, e.paidBy)}
+                  </span>
+                  <span className="text-[12px] text-subtle"> · {formatSejarahDate(e.createdAt, nowDate)}</span>
+                  {proofSrc && (
+                    <button
+                      type="button"
+                      className="ml-1.5 inline-flex items-center gap-1 rounded-full bg-accent-soft px-1.5 py-0.5 text-[10.5px] font-medium text-accent"
+                      onClick={() =>
+                        setLightbox({
+                          src: proofSrc,
+                          title: e.title,
+                          amount: e.amount,
+                          uploaderName: nm(state, e.paidBy),
+                          timestamp: formatProofTimestamp(e.createdAt),
+                          aiStatus: e.ocrSummary,
+                        })
+                      }
+                    >
+                      <ImageIcon size={10} />
+                      Lihat Bukti
+                    </button>
+                  )}
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <span className="rp font-medium text-fg">{e.amount > 0 ? formatRp(e.amount) : "Gratis"}</span>
+                  {(isAdmin || e.paidBy === activeMemberId) && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm h-7 px-1.5 text-[12px] text-subtle hover:text-bad"
+                      onClick={() => {
+                        if (!isAdmin && e.paidBy !== activeMemberId) return;
+                        updateState((s) => cancelEntry(s, e.id, activeMemberId));
+                      }}
+                      aria-label={`Batalkan ${e.title}`}
+                    >
+                      <Undo2 size={12} />
+                    </button>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+        {lightbox && (
+          <ProofLightbox
+            src={lightbox.src}
+            title={lightbox.title}
+            amount={lightbox.amount}
+            uploaderName={lightbox.uploaderName}
+            timestamp={lightbox.timestamp}
+            aiStatus={lightbox.aiStatus}
+            onClose={() => setLightbox(null)}
+          />
+        )}
+      </>
+    );
+  }
+
+  if (card.type === "patungan") {
+    const all = activePatunganBills(state.expenses);
+    const bills = card.billId ? all.filter((b) => b.id === card.billId) : all;
+    if (bills.length === 0) return null;
+    return (
+      <>
+        <div className="mt-3 flex flex-col gap-3 border-t border-line pt-3">
+          {bills.map((bill) => {
+            const payer = state.members.find((m) => m.id === bill.paidBy);
+            return (
+              <div key={bill.id} className="rounded-xl border border-line bg-surface2 px-3 py-2.5">
+                <div className="flex items-center justify-between gap-2 border-b border-line pb-2 text-[13px]">
+                  <span className="font-medium text-fg">
+                    {bill.title}{" "}
+                    <span className="text-[12px] font-normal text-subtle">(dibayar {payer?.name ?? "-"})</span>
+                  </span>
+                  <span className="rp font-semibold text-fg">{formatRp(bill.amount)}</span>
+                </div>
+                <ul className="divide-y divide-[var(--line)]">
+                  {(bill.shares ?? []).map((sh) => (
+                    <li
+                      key={sh.memberId}
+                      className="flex flex-wrap items-center justify-between gap-2 py-2 last:pb-0 text-[13px]"
+                    >
+                      <span>
+                        <span className={`font-medium ${memberNameColorClass(state.members, sh.memberId, "text-fg")}`}>
+                          {sh.memberId === activeMemberId ? `${nm(state, sh.memberId)} (kamu)` : nm(state, sh.memberId)}
+                        </span>
+                        <span className="rp ml-2 text-[12px] text-muted">{formatRp(sh.amount)}</span>
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {sh.paid ? (
+                          <span className="rounded-full bg-ok-soft px-2 py-0.5 text-[11px] font-medium text-ok">Lunas</span>
+                        ) : (
+                          <>
+                            {payer?.qris && (
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm h-8 text-[12.5px]"
+                                onClick={() => setPaying({ bill, share: sh })}
+                              >
+                                <QrCode size={12} />
+                                QRIS
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm h-8 text-[12.5px]"
+                              onClick={() =>
+                                state.room.requireProof
+                                  ? setPaying({ bill, share: sh })
+                                  : updateState((s) => setPatunganSharePaid(s, bill.id, sh.memberId, true))
+                              }
+                            >
+                              Tandai Lunas
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            );
+          })}
+        </div>
+        {paying && (
+          <PatunganPayModal
+            state={state}
+            bill={paying.bill}
+            share={paying.share}
+            onClose={() => setPaying(null)}
+          />
+        )}
+      </>
+    );
+  }
+
+  return (
+    <ul className="mt-3 divide-y divide-[var(--line)] border-t border-line pt-1">
+      {card.items.map((it, i) => {
+        const chore = it.choreId ? state.chores.find((x) => x.id === it.choreId) : null;
+        return (
+          <li key={i} className="flex flex-wrap items-center justify-between gap-2 py-2.5 last:pb-0 text-[13px]">
+            <div className="min-w-0 flex-1 basis-40">
+              <p className="font-medium text-fg">{it.title}</p>
+              <p className="text-[12px] text-subtle">{it.detail}</p>
+            </div>
+            {chore && (
+              <ChoreActionButtons chore={chore} state={state} activeMemberId={activeMemberId} nowDate={nowDate} />
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}

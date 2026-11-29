@@ -1,69 +1,148 @@
-import Image from "next/image";
+"use client";
 
-export default function Home() {
+import { useEffect, useState, useSyncExternalStore } from "react";
+import EntryScreen from "@/components/EntryScreen";
+import SetupScreen from "@/components/SetupScreen";
+import AIScreen from "@/components/AIScreen";
+import { fetchRoomByCode, subscribeToRoomRealtime } from "@/lib/roomSync";
+import {
+  applyIncomingRemoteState,
+  getServerSnapshot,
+  getSessionServerSnapshot,
+  getSessionSnapshot,
+  getSnapshot,
+  resolveActiveMemberId,
+  setActiveMemberId,
+  setLocalSession,
+  setState,
+  setSyncStatus,
+  subscribe,
+  subscribeSession,
+} from "@/lib/storage";
+import type { AppState } from "@/lib/types";
+
+const emptySub = () => () => {};
+
+export default function Page() {
+  const mounted = useSyncExternalStore(emptySub, () => true, () => false);
+  const state = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+  const session = useSyncExternalStore(subscribeSession, getSessionSnapshot, getSessionServerSnapshot);
+  const [view, setView] = useState<"ai" | "setup">("ai");
+  const [newlyCreated, setNewlyCreated] = useState(false);
+  const [fetchedCode, setFetchedCode] = useState<string | null>(null);
+
+  const activeRoomCode = session?.roomCode ?? null;
+
+  // Keep Supabase Realtime subscription & initial remote hydration synced to the local session's roomCode
+  useEffect(() => {
+    if (!mounted || !activeRoomCode) {
+      setSyncStatus("offline");
+      return;
+    }
+
+    let cancelled = false;
+    const localState = getSnapshot();
+    const needsInitialFetch = !localState || localState.roomCode !== activeRoomCode;
+
+    void fetchRoomByCode(activeRoomCode)
+      .then((remote) => {
+        if (cancelled) return;
+        if (remote) {
+          const cur = getSnapshot();
+          if (!cur || cur.roomCode !== activeRoomCode) {
+            setState(remote, { pushRemote: false });
+          } else {
+            applyIncomingRemoteState(remote);
+          }
+        } else if (needsInitialFetch) {
+          // Saved session points to a room that no longer exists on Supabase or locally
+          setLocalSession(null);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setFetchedCode(activeRoomCode);
+      });
+
+    const unsubscribe = subscribeToRoomRealtime(activeRoomCode);
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [mounted, activeRoomCode]);
+
+  function handleEnterRoom(room: AppState, memberId: string, opts?: { newlyCreated?: boolean }) {
+    setState(room, { pushRemote: false });
+    setLocalSession({ roomCode: room.roomCode, activeMemberId: memberId });
+    setFetchedCode(room.roomCode);
+    if (opts?.newlyCreated) {
+      setNewlyCreated(true);
+      setView("setup");
+    } else {
+      setNewlyCreated(false);
+      setView("ai");
+    }
+  }
+
+  function handleLeaveRoom() {
+    setLocalSession(null);
+    setSyncStatus("offline");
+    setFetchedCode(null);
+    setNewlyCreated(false);
+    setView("ai");
+  }
+
+  function handleSwitchMember(memberId: string) {
+    setActiveMemberId(memberId);
+  }
+
+  if (!mounted || state === undefined) return <div className="h-dvh app-canvas" />;
+
+  // No local session -> show Room Access Gate (Masuk Kamar / Buat Kamar / Coba Kamar Demo)
+  if (!session) {
+    return <EntryScreen onEnterRoom={handleEnterRoom} />;
+  }
+
+  // Waiting for initial remote fetch when switching rooms
+  if (!state || state.roomCode !== session.roomCode) {
+    if (fetchedCode !== session.roomCode) {
+      return (
+        <div className="app-canvas flex h-dvh items-center justify-center">
+          <p className="text-sm text-muted">Menghubungkan ke kamar...</p>
+        </div>
+      );
+    }
+    return <EntryScreen onEnterRoom={handleEnterRoom} />;
+  }
+
+  const activeMemberId = resolveActiveMemberId(state, session);
+
+  if (view === "setup") {
+    return (
+      <SetupScreen
+        state={state}
+        activeMemberId={activeMemberId}
+        isOnboarding={false}
+        initialTab={newlyCreated ? "tugas" : "umum"}
+        createdBanner={newlyCreated}
+        onDone={() => {
+          setNewlyCreated(false);
+          setView("ai");
+        }}
+        onGoHome={handleLeaveRoom}
+      />
+    );
+  }
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
+    <AIScreen
+      state={state}
+      activeMemberId={activeMemberId}
+      onSwitchMember={handleSwitchMember}
+      onOpenSettings={() => {
+        setNewlyCreated(false);
+        setView("setup");
+      }}
+      onLeaveRoom={handleLeaveRoom}
+    />
   );
 }

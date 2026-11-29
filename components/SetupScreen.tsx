@@ -1,0 +1,1939 @@
+"use client";
+
+import { useRef, useState, useSyncExternalStore } from "react";
+import {
+  Accessibility,
+  AlertTriangle,
+  ArrowLeft,
+  BadgeCheck,
+  Bell,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  CircleAlert,
+  Copy,
+  Droplets,
+  Eye,
+  EyeOff,
+  ImageUp,
+  ListChecks,
+  Loader2,
+  Lock,
+  Moon,
+  OctagonAlert,
+  Plus,
+  RefreshCw,
+  Send,
+  ShieldCheck,
+  ShoppingBasket,
+  SlidersHorizontal,
+  Sparkles,
+  SprayCan,
+  Sun,
+  Tag,
+  Trash2,
+  Users,
+  Volume2,
+  VolumeX,
+  Wallet,
+  Zap,
+} from "lucide-react";
+import { Avatar, Logo, Modal, Toggle } from "./ui";
+import {
+  getA11yServerSnapshot,
+  getA11ySnapshot,
+  isSpeechSynthesisSupported,
+  stopSpeaking,
+  subscribeA11y,
+  updateA11y,
+  type TextScale,
+} from "@/lib/a11y";
+import { addMemberToRoom, removeMemberFromRoom, setAway, transferAdmin } from "@/lib/actions";
+import { CATEGORIES, budgetSnapshot, categoryTotals } from "@/lib/budget";
+import { formatRp, parseRupiahInput, uid } from "@/lib/format";
+import { compressImage } from "@/lib/image";
+import { MEMBER_COLOR_OPTIONS, getMemberColorOption, memberNameColorClass } from "@/lib/memberColors";
+import {
+  INTERVAL_PRESETS,
+  SHIFT_PRESETS,
+  STARTER_CHORES,
+  buildSchedulePreview,
+  choreCostLabel,
+  clampDays,
+  getEffectiveAssignee,
+  getLocalDateStr,
+  getValidOrder,
+} from "@/lib/rotation";
+import { setActiveMemberId, toggleTheme, updateState } from "@/lib/storage";
+import type { GenerateSetupResponse } from "@/app/api/generate-setup/route";
+import type { AppState, Category, Chore, ChoreMode, Member, Qris, RoomType } from "@/lib/types";
+
+type SettingsTab = "umum" | "penghuni" | "tugas" | "budget" | "aksesibilitas";
+
+const AI_SETUP_EXAMPLES = [
+  "Buang sampah piket 7 hari, sapu & pel tiap 3 hari, beli galon 20rb & token listrik 100rb, budget 100rb, wajib bukti struk",
+  "Bersihkan kamar mandi tiap 5 hari, piket dapur 7 hari, beli galon 20rb dan gas 22rb, tanpa batas budget",
+  "Buang sampah piket 3 hari, sapu ruang tengah tiap 2 hari, isi ulang galon 20rb, bukti transaksi opsional",
+];
+
+const ROOM_TYPES: RoomType[] = ["Asrama", "Kost", "Kontrakan", "Apartemen"];
+
+const TABS: { id: SettingsTab; label: string; icon: React.ReactNode }[] = [
+  { id: "umum", label: "Umum", icon: <SlidersHorizontal size={16} /> },
+  { id: "penghuni", label: "Penghuni", icon: <Users size={16} /> },
+  { id: "tugas", label: "Tugas & Giliran", icon: <ListChecks size={16} /> },
+  { id: "budget", label: "Budget", icon: <Wallet size={16} /> },
+  { id: "aksesibilitas", label: "Aksesibilitas", icon: <Accessibility size={16} /> },
+];
+
+const SCALES: { value: TextScale; label: string; pct: string }[] = [
+  { value: "normal", label: "Normal", pct: "100%" },
+  { value: "large", label: "Besar", pct: "115%" },
+  { value: "extra", label: "Ekstra", pct: "128%" },
+];
+
+const CAT_ICON: Record<Category, React.ReactNode> = {
+  Air: <Droplets size={15} />,
+  Listrik: <Zap size={15} />,
+  Pangan: <ShoppingBasket size={15} />,
+  Kebersihan: <SprayCan size={15} />,
+  Lainnya: <Tag size={15} />,
+};
+
+const emptySub = () => () => {};
+
+function patchMember(s: AppState, id: string, patch: Partial<Member>): AppState {
+  return { ...s, members: s.members.map((m) => (m.id === id ? { ...m, ...patch } : m)) };
+}
+function patchChore(s: AppState, id: string, patch: Partial<Chore>): AppState {
+  return { ...s, chores: s.chores.map((c) => (c.id === id ? { ...c, ...patch } : c)) };
+}
+
+export default function SetupScreen({
+  state,
+  activeMemberId,
+  isOnboarding,
+  initialTab = "umum",
+  createdBanner = false,
+  onDone,
+  onGoHome,
+}: {
+  state: AppState;
+  activeMemberId: string | null;
+  isOnboarding: boolean;
+  initialTab?: SettingsTab;
+  createdBanner?: boolean;
+  onDone: () => void;
+  onGoHome: () => void;
+}) {
+  const { room, members, chores } = state;
+  const [now] = useState(() => Date.now());
+  const [tab, setTab] = useState<SettingsTab>(initialTab);
+  const [newName, setNewName] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [viewing, setViewing] = useState<Member | null>(null);
+  const [qrisError, setQrisError] = useState<Record<string, string>>({});
+  const [errors, setErrors] = useState<string[]>([]);
+  const [budgetDraft, setBudgetDraft] = useState(room.budget);
+  const [budgetSaved, setBudgetSaved] = useState(false);
+  const [passwordDraft, setPasswordDraft] = useState(state.roomPassword);
+  const [showPassword, setShowPassword] = useState(false);
+  const [passwordSaved, setPasswordSaved] = useState(false);
+  const [passwordCopied, setPasswordCopied] = useState(false);
+  const [setupMode, setSetupMode] = useState<"ai" | "manual">("ai");
+  const [aiPrompt, setAiPrompt] = useState("");
+  const [aiMessages, setAiMessages] = useState<Array<{ role: "user" | "assistant"; content: string }>>([]);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiError, setAiError] = useState("");
+  const [aiLastFailedPrompt, setAiLastFailedPrompt] = useState<string | null>(null);
+  const [aiPreview, setAiPreview] = useState<GenerateSetupResponse | null>(null);
+  const [aiApplied, setAiApplied] = useState(false);
+  const fileRefs = useRef<Record<string, HTMLInputElement | null>>({});
+
+  const a11y = useSyncExternalStore(subscribeA11y, getA11ySnapshot, getA11yServerSnapshot);
+  const ttsSupported = useSyncExternalStore(emptySub, isSpeechSynthesisSupported, () => false);
+
+  const isAdmin = !!activeMemberId && activeMemberId === state.adminMemberId;
+  const canEditRoom = isOnboarding || isAdmin;
+  const adminMember = members.find((m) => m.id === state.adminMemberId) ?? members[0] ?? null;
+
+  const lastAiMessage = aiMessages[aiMessages.length - 1];
+  const isAwaitingClarification = lastAiMessage?.role === "assistant" && !aiPreview;
+
+  async function handleGenerateSetup(overridePrompt?: string) {
+    if (!canEditRoom || aiBusy) return;
+    const text = (overridePrompt ?? aiPrompt).trim();
+    if (!text) return;
+
+    const prevMessages = aiMessages;
+    const nextMessages: Array<{ role: "user" | "assistant"; content: string }> = [
+      ...prevMessages,
+      { role: "user", content: text },
+    ];
+    setAiMessages(nextMessages);
+    setAiPrompt("");
+    setAiError("");
+    setAiLastFailedPrompt(null);
+    setAiApplied(false);
+    setAiBusy(true);
+
+    try {
+      const res = await fetch("/api/generate-setup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          roomName: room.name,
+          roomType: room.type,
+          members,
+          currentTasks: chores,
+          messages: nextMessages,
+        }),
+      });
+      const data = (await res.json()) as GenerateSetupResponse & { error?: string };
+      if (!res.ok) {
+        setAiMessages(prevMessages);
+        setAiPrompt(text);
+        setAiLastFailedPrompt(text);
+        setAiError(data.error || "Gagal memproses rencana kamar. Coba lagi.");
+        return;
+      }
+
+      if (data.status === "needs_clarification" && data.question) {
+        setAiPreview(null);
+        setAiMessages([...nextMessages, { role: "assistant", content: data.question }]);
+      } else if (data.status === "ready" && data.tasks?.length) {
+        setAiPreview(data);
+        setAiMessages([
+          ...nextMessages,
+          {
+            role: "assistant",
+            content:
+              data.summary ||
+              `Siap — ${data.tasks.length} tugas sudah disusun dengan pembagian giliran awal yang merata.`,
+          },
+        ]);
+      } else {
+        setAiMessages(prevMessages);
+        setAiPrompt(text);
+        setAiLastFailedPrompt(text);
+        setAiError("AI belum bisa menyusun daftar tugas. Coba sebutkan minimal satu tugas dan jadwalnya.");
+      }
+    } catch {
+      setAiMessages(prevMessages);
+      setAiPrompt(text);
+      setAiLastFailedPrompt(text);
+      setAiError("Koneksi terputus saat menghubungi AI. Coba lagi atau atur lewat Mode Manual.");
+    } finally {
+      setAiBusy(false);
+    }
+  }
+
+  function resetAiSetup() {
+    setAiPrompt("");
+    setAiMessages([]);
+    setAiPreview(null);
+    setAiError("");
+    setAiLastFailedPrompt(null);
+    setAiApplied(false);
+  }
+
+  function applyGeneratedSetup(switchToManual: boolean) {
+    if (!canEditRoom || !aiPreview?.tasks?.length) return;
+    const nextChores: Chore[] = aiPreview.tasks.map((t) => ({
+      id: uid(),
+      name: t.name,
+      mode: t.mode,
+      durationDays: t.durationDays,
+      intervalDays: t.intervalDays,
+      cost: t.cost,
+      category: t.category,
+      rotationOrder: t.rotationOrder,
+      currentAssigneeId: t.currentAssigneeId,
+      periodStartDate: t.periodStartDate,
+      isPatungan: false,
+    }));
+
+    updateState((s) => {
+      const nextRoom = { ...s.room };
+      if (typeof aiPreview.monthlyBudget === "number") {
+        if (aiPreview.monthlyBudget > 0) {
+          nextRoom.budgetEnabled = true;
+          nextRoom.budget = aiPreview.monthlyBudget;
+        } else {
+          nextRoom.budgetEnabled = false;
+        }
+      }
+      if (typeof aiPreview.requireProof === "boolean") {
+        nextRoom.requireTransactionProof = aiPreview.requireProof;
+      }
+      return {
+        ...s,
+        room: nextRoom,
+        chores: nextChores,
+      };
+    });
+
+    if (typeof aiPreview.monthlyBudget === "number" && aiPreview.monthlyBudget > 0) {
+      setBudgetDraft(aiPreview.monthlyBudget);
+    }
+    setAiApplied(true);
+    if (switchToManual) {
+      setSetupMode("manual");
+    }
+  }
+
+  function addMember() {
+    if (!canEditRoom) return;
+    const name = newName.trim();
+    if (!name) return;
+    let createdId = "";
+    updateState((s) => {
+      const res = addMemberToRoom(s, name);
+      createdId = res.member.id;
+      return res.state;
+    });
+    if (!activeMemberId && createdId) setActiveMemberId(createdId);
+    setNewName("");
+  }
+
+  function removeMember(m: Member) {
+    if (!canEditRoom) return;
+    if (m.id === state.adminMemberId) {
+      setErrors([`${m.name} adalah Admin Kamar. Pindahkan peran Admin terlebih dahulu sebelum menghapus.`]);
+      return;
+    }
+    if (state.expenses.some((e) => e.paidBy === m.id || e.shares?.some((sh) => sh.memberId === m.id))) {
+      setErrors([`${m.name} sudah punya catatan di Sejarah. Aktifkan "Sedang Pergi" saja agar catatan tetap utuh.`]);
+      return;
+    }
+    setErrors([]);
+    updateState((s) => removeMemberFromRoom(s, m.id));
+    if (activeMemberId === m.id) {
+      const next = members.find((x) => x.id !== m.id);
+      setActiveMemberId(next?.id ?? null);
+    }
+  }
+
+  function handleTransferAdmin(m: Member) {
+    if (!canEditRoom || m.id === state.adminMemberId) return;
+    if (
+      window.confirm(
+        `Serahkan hak Admin ke ${m.name}? Kamu akan kehilangan akses untuk mengubah pengaturan kamar.`,
+      )
+    ) {
+      updateState((s) => transferAdmin(s, m.id));
+    }
+  }
+
+  function savePassword() {
+    if (!canEditRoom) return;
+    const trimmed = passwordDraft.trim();
+    if (trimmed.length < 4) {
+      setErrors(["Kata sandi kamar minimal 4 karakter."]);
+      return;
+    }
+    setErrors([]);
+    updateState((s) => ({ ...s, roomPassword: trimmed }));
+    setPasswordSaved(true);
+    window.setTimeout(() => setPasswordSaved(false), 1800);
+  }
+
+  async function copyPassword() {
+    if (!canEditRoom) return;
+    try {
+      await navigator.clipboard.writeText(state.roomPassword);
+      setPasswordCopied(true);
+      window.setTimeout(() => setPasswordCopied(false), 1800);
+    } catch {
+      // clipboard unavailable
+    }
+  }
+
+  async function onQris(m: Member, file: File) {
+    if (!canEditRoom) return;
+    setBusy(m.id);
+    setQrisError((e) => ({ ...e, [m.id]: "" }));
+    try {
+      const { dataUrl, hash } = await compressImage(file, 360, 0.72);
+      const preview: Qris = { image: dataUrl, accountName: m.name, hash, verified: false };
+      updateState((s) => patchMember(s, m.id, { qris: preview }));
+      try {
+        const res = await fetch("/api/verify-qris", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ image: dataUrl, hash, memberName: m.name }),
+        });
+        const json = (await res.json()) as { verified: boolean; accountName?: string; message?: string };
+        if (json.verified) {
+          updateState((s) =>
+            patchMember(s, m.id, {
+              qris: { ...preview, verified: true, accountName: json.accountName ?? m.name },
+            }),
+          );
+        } else {
+          setQrisError((e) => ({ ...e, [m.id]: json.message ?? "Verifikasi gagal" }));
+        }
+      } catch {
+        setQrisError((e) => ({ ...e, [m.id]: "Verifikasi belum tersedia, pratinjau tetap disimpan." }));
+      }
+    } catch {
+      setQrisError((e) => ({ ...e, [m.id]: "Gambar tidak bisa diproses. Coba file lain." }));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  function addChore(
+    name = "Tugas baru",
+    mode: ChoreMode = "shift",
+    durationDays = 7,
+    intervalDays = 1,
+    cost = 0,
+    category: Category = "Kebersihan",
+  ) {
+    if (!canEditRoom) return;
+    const todayStr = getLocalDateStr(new Date());
+    updateState((s) => {
+      const order = s.members.map((m) => m.id);
+      const firstActive = s.members.find((m) => !m.away)?.id ?? order[0] ?? "";
+      return {
+        ...s,
+        chores: [
+          ...s.chores,
+          {
+            id: uid(),
+            name,
+            mode,
+            rotationOrder: order,
+            durationDays: clampDays(durationDays, 7),
+            periodStartDate: todayStr,
+            intervalDays: clampDays(intervalDays, 1),
+            currentAssigneeId: firstActive,
+            cost,
+            category,
+            isPatungan: false,
+          },
+        ],
+      };
+    });
+  }
+
+  function switchChoreMode(c: Chore, nextMode: ChoreMode) {
+    if (!canEditRoom) return;
+    const todayStr = getLocalDateStr(new Date());
+    updateState((s) => {
+      const order = getValidOrder(c, s.members);
+      const firstActive = order.find((id) => s.members.some((m) => m.id === id && !m.away)) ?? order[0] ?? "";
+      if (nextMode === "shift") {
+        return patchChore(s, c.id, {
+          mode: "shift",
+          durationDays: clampDays(c.durationDays, 7),
+          periodStartDate: todayStr,
+          periodOverride: undefined,
+          rotationOrder: order,
+          currentAssigneeId: c.currentAssigneeId || firstActive,
+        });
+      }
+      if (nextMode === "interval") {
+        return patchChore(s, c.id, {
+          mode: "interval",
+          intervalDays: clampDays(c.intervalDays, 1),
+          periodOverride: undefined,
+          rotationOrder: order,
+          currentAssigneeId: c.currentAssigneeId || firstActive,
+        });
+      }
+      return patchChore(s, c.id, {
+        mode: "event",
+        periodOverride: undefined,
+        rotationOrder: order,
+        currentAssigneeId: c.currentAssigneeId || firstActive,
+      });
+    });
+  }
+
+  function updateShiftDuration(c: Chore, nextDays: number) {
+    if (!canEditRoom) return;
+    const todayStr = getLocalDateStr(new Date());
+    updateState((s) =>
+      patchChore(s, c.id, {
+        durationDays: clampDays(nextDays, 7),
+        periodStartDate: todayStr,
+        periodOverride: undefined,
+      }),
+    );
+  }
+
+  function moveInRotation(c: Chore, index: number, delta: -1 | 1) {
+    if (!canEditRoom) return;
+    const target = index + delta;
+    const todayStr = getLocalDateStr(new Date());
+    updateState((s) => {
+      const order = [...getValidOrder(c, s.members)];
+      if (target < 0 || target >= order.length) return s;
+      const tmp = order[index];
+      order[index] = order[target];
+      order[target] = tmp;
+
+      if (c.mode === "shift") {
+        // Re-anchor to today and clear override so #1 starts cleanly today for the full duration
+        return patchChore(s, c.id, {
+          rotationOrder: order,
+          periodStartDate: todayStr,
+          periodOverride: undefined,
+        });
+      }
+      return patchChore(s, c.id, { rotationOrder: order });
+    });
+  }
+
+  function saveBudget() {
+    if (!canEditRoom) return;
+    updateState((s) => ({ ...s, room: { ...s.room, budget: budgetDraft } }));
+    setBudgetSaved(true);
+    window.setTimeout(() => setBudgetSaved(false), 1800);
+  }
+
+  const suggestions = STARTER_CHORES[room.type].filter(
+    (sug) => !chores.some((c) => c.name.trim().toLowerCase() === sug.name.toLowerCase()),
+  );
+
+  function saveAndReturn() {
+    if (!canEditRoom) {
+      onDone();
+      return;
+    }
+    const errs: string[] = [];
+    if (!room.name.trim()) errs.push("Isi nama kamar di bagian Umum.");
+    if (members.length < 2) errs.push("Tambahkan minimal dua penghuni di bagian Penghuni.");
+    if (members.length > 0 && members.every((m) => m.away)) {
+      errs.push("Minimal satu penghuni harus aktif (tidak sedang pergi).");
+    }
+    if (chores.some((c) => !c.name.trim())) errs.push("Ada tugas yang belum diberi nama di Daftar Tugas.");
+    setErrors(errs);
+    if (errs.length > 0) {
+      if (!room.name.trim()) setTab("umum");
+      else if (members.length < 2 || members.every((m) => m.away)) setTab("penghuni");
+      else setTab("tugas");
+      return;
+    }
+    onDone();
+  }
+
+  const patchRoom = (p: Partial<AppState["room"]>) => {
+    if (!canEditRoom) return;
+    updateState((s) => ({ ...s, room: { ...s.room, ...p } }));
+  };
+
+  const patchMemberSafe = (id: string, patch: Partial<Member>) => {
+    if (!canEditRoom) return;
+    updateState((s) => patchMember(s, id, patch));
+  };
+
+  const patchChoreSafe = (id: string, patch: Partial<Chore>) => {
+    if (!canEditRoom) return;
+    updateState((s) => patchChore(s, id, patch));
+  };
+
+  const nowDate = new Date(now);
+  const bSnap = budgetSnapshot(state.expenses, room.budget, now);
+  const catTotals = categoryTotals(state.expenses, now);
+  const isOverBudget = room.budget > 0 && bSnap.total > room.budget;
+  const clampedPct = Math.max(0, Math.min(100, bSnap.pct));
+  const budgetMeta = {
+    aman: { grad: "from-emerald-500 to-teal-500", cls: "bg-ok-soft text-ok", label: "Aman", Icon: CheckCircle2 },
+    hampir: { grad: "from-amber-400 to-orange-500", cls: "bg-warn-soft text-warn", label: "Hampir Penuh", Icon: AlertTriangle },
+    lewat: { grad: "from-rose-500 to-red-600", cls: "bg-bad-soft text-bad", label: "Melebihi Batas", Icon: OctagonAlert },
+  }[bSnap.status];
+
+  return (
+    <div className="app-canvas flex h-dvh flex-col overflow-hidden">
+      {/* Top Bar */}
+      <header className="glass shrink-0 border-x-0 border-t-0">
+        <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-3 px-4 sm:px-6">
+          <div className="flex min-w-0 items-center gap-3">
+            <button
+              type="button"
+              onClick={onGoHome}
+              className="flex shrink-0 items-center gap-2 rounded-full"
+              aria-label="Kembali ke halaman Masuk"
+            >
+              <Logo size={32} />
+            </button>
+            <div className="min-w-0">
+              <h1 className="title-soft truncate text-base font-semibold leading-tight">Pengaturan Kamar</h1>
+              <p className="truncate text-xs text-subtle">
+                {room.name.trim() || "Kamar Baru"}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              className="btn btn-secondary btn-icon btn-sm"
+              onClick={toggleTheme}
+              aria-label="Ganti tema terang atau gelap"
+              title="Ganti tema terang atau gelap"
+            >
+              <Sun size={16} className="hidden dark:block" />
+              <Moon size={16} className="dark:hidden" />
+            </button>
+            {isOnboarding ? (
+              <button type="button" className="btn btn-primary btn-sm" onClick={saveAndReturn}>
+                Simpan &amp; Mulai
+              </button>
+            ) : (
+              <button type="button" className="btn btn-secondary btn-sm" onClick={saveAndReturn}>
+                <ArrowLeft size={15} />
+                <span className="hidden sm:inline">Kembali ke Asisten</span>
+                <span className="sm:hidden">Asisten</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* Mobile horizontal pill tabs */}
+      <div className="sidebar-surface shrink-0 border-b border-line md:hidden">
+        <div
+          className="no-scrollbar flex gap-1.5 overflow-x-auto px-4 py-2.5"
+          role="tablist"
+          aria-label="Kategori Pengaturan"
+        >
+          {TABS.map((t) => {
+            const active = tab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setTab(t.id)}
+                className={`btn btn-sm shrink-0 rounded-full ${active ? "btn-primary" : "btn-ghost"}`}
+              >
+                {t.icon}
+                {t.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Main 2-pane body */}
+      <div className="mx-auto flex min-h-0 w-full max-w-5xl flex-1 overflow-hidden">
+        {/* Desktop left category sidebar (210px) */}
+        <aside
+          className="sidebar-surface hidden w-[210px] shrink-0 overflow-y-auto border-r border-sidebar-line py-6 pl-4 pr-3 md:block"
+          aria-label="Kategori Pengaturan"
+        >
+          <nav className="flex flex-col gap-1" role="tablist" aria-orientation="vertical">
+            {TABS.map((t) => {
+              const active = tab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setTab(t.id)}
+                  className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13.5px] font-medium transition-colors ${
+                    active
+                      ? "bg-surface2 text-fg ring-1 ring-inset ring-[var(--line)]"
+                      : "text-muted hover:bg-surface2 hover:text-fg"
+                  }`}
+                >
+                  <span className={active ? "text-accent" : "text-subtle"}>{t.icon}</span>
+                  <span>{t.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+        </aside>
+
+        {/* Right scrollable content panel */}
+        <main className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-6 sm:px-8">
+          <div className="max-w-2xl">
+            {createdBanner && (
+              <div
+                role="status"
+                className="animate-rise mb-5 flex items-start gap-2.5 rounded-2xl border border-[var(--accent)]/30 bg-accent-soft px-4 py-3 text-[13px] text-fg"
+              >
+                <Sparkles size={15} className="mt-0.5 shrink-0 text-accent" />
+                <p>Kamar berhasil dibuat — atur tugas, giliran, dan aturan kamar terlebih dahulu.</p>
+              </div>
+            )}
+
+            {!canEditRoom && tab !== "aksesibilitas" && (
+              <div
+                role="status"
+                className="animate-rise mb-5 flex items-start gap-2.5 rounded-2xl border border-line bg-surface2 px-4 py-3 text-[13px] text-muted"
+              >
+                <Lock size={15} className="mt-0.5 shrink-0 text-subtle" />
+                <p>
+                  <strong className="font-medium text-fg">Mode Hanya Lihat</strong> — Hanya Admin Kamar (
+                  {adminMember?.name ?? "Admin"}) yang dapat mengubah pengaturan kamar.
+                </p>
+              </div>
+            )}
+
+            {errors.length > 0 && (
+              <div role="alert" className="animate-rise mb-5 rounded-2xl bg-bad-soft p-4 text-sm text-bad">
+                {errors.map((e) => (
+                  <p key={e} className="flex items-start gap-2">
+                    <CircleAlert size={16} className="mt-0.5 shrink-0" />
+                    {e}
+                  </p>
+                ))}
+              </div>
+            )}
+
+            {/* 1. UMUM */}
+            {tab === "umum" && (
+              <section className="animate-rise" aria-label="Pengaturan Umum">
+                <div className="border-b border-line pb-4">
+                  <h2 className="title-soft text-lg font-semibold">Umum</h2>
+                  <p className="mt-0.5 text-sm text-muted">Identitas dasar dan aturan umum kamar.</p>
+                </div>
+
+                <div className="divide-y divide-[var(--line)]">
+                  <div className="flex flex-col gap-3 py-5 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
+                    <div className="min-w-0">
+                      <label htmlFor="room-name" className="block text-sm font-medium text-fg">
+                        Nama Kamar
+                      </label>
+                      <p className="mt-0.5 text-xs text-subtle">Ditampilkan di bilah samping dan sapaan asisten.</p>
+                    </div>
+                    <input
+                      id="room-name"
+                      className={`input sm:w-64 ${!canEditRoom ? "cursor-not-allowed opacity-70" : ""}`}
+                      placeholder="Contoh: Kos Melati 2B"
+                      value={room.name}
+                      disabled={!canEditRoom}
+                      onChange={(e) => patchRoom({ name: e.target.value })}
+                    />
+                  </div>
+
+                  {/* Admin-only Kata Sandi Kamar (NEVER rendered in DOM for non-admins) */}
+                  <div className="py-5">
+                    <div className="min-w-0">
+                      <label htmlFor="room-password" className="block text-sm font-medium text-fg">
+                        Kata Sandi Kamar
+                      </label>
+                      <p className="mt-0.5 text-xs text-subtle">
+                        Dipakai penghuni lain saat bergabung ke kamar ini.
+                      </p>
+                    </div>
+                    {canEditRoom ? (
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        <div className="input-group min-w-0 flex-1 basis-48">
+                          <input
+                            id="room-password"
+                            type={showPassword ? "text" : "password"}
+                            className="input-bare"
+                            value={passwordDraft}
+                            onChange={(e) => setPasswordDraft(e.target.value)}
+                            placeholder="Minimal 4 karakter"
+                          />
+                          <button
+                            type="button"
+                            className="shrink-0 text-subtle hover:text-fg"
+                            onClick={() => setShowPassword((v) => !v)}
+                            aria-label={showPassword ? "Sembunyikan kata sandi" : "Tampilkan kata sandi"}
+                          >
+                            {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-secondary shrink-0"
+                          onClick={() => void copyPassword()}
+                          title="Salin kata sandi kamar"
+                        >
+                          {passwordCopied ? <Check size={14} className="text-ok" /> : <Copy size={14} />}
+                          {passwordCopied ? "Tersalin" : "Salin"}
+                        </button>
+                        <button type="button" className="btn btn-primary shrink-0" onClick={savePassword}>
+                          {passwordSaved ? <Check size={14} /> : null}
+                          {passwordSaved ? "Tersimpan" : "Simpan"}
+                        </button>
+                      </div>
+                    ) : (
+                      <p className="mt-2.5 rounded-xl border border-line bg-surface2 px-3.5 py-2.5 text-xs text-subtle">
+                        Hanya Admin Kamar yang dapat melihat kata sandi kamar.
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex flex-col gap-3 py-5">
+                    <div>
+                      <p className="text-sm font-medium text-fg">Jenis Hunian</p>
+                      <p className="mt-0.5 text-xs text-subtle">
+                        Membantu menyediakan contoh tugas awal yang sesuai di tab Daftar Tugas.
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                      {ROOM_TYPES.map((t) => (
+                        <button
+                          key={t}
+                          type="button"
+                          disabled={!canEditRoom}
+                          onClick={() => patchRoom({ type: t })}
+                          aria-pressed={room.type === t}
+                          className={`btn btn-sm py-2 ${room.type === t ? "btn-primary" : "btn-secondary"}`}
+                        >
+                          {t}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-4 py-5">
+                    <div className="min-w-0">
+                      <label htmlFor="remind" className="flex items-center gap-2 text-sm font-medium text-fg">
+                        <Bell size={15} className="text-muted" />
+                        Pengingat Harian
+                      </label>
+                      <p className="mt-0.5 text-xs text-subtle">Jam acuan harian untuk piket bergilir.</p>
+                    </div>
+                    <input
+                      id="remind"
+                      type="time"
+                      disabled={!canEditRoom}
+                      className={`input w-32 py-1.5 ${!canEditRoom ? "cursor-not-allowed opacity-70" : ""}`}
+                      value={room.reminderTime}
+                      onChange={(e) => patchRoom({ reminderTime: e.target.value })}
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-4 py-5">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-fg">Wajibkan bukti transaksi</p>
+                      <p className="mt-0.5 text-xs text-subtle">
+                        Jika aktif, setiap catatan pengeluaran atau giliran beli wajib melampirkan foto struk / QRIS.
+                      </p>
+                    </div>
+                    <Toggle
+                      checked={room.requireTransactionProof}
+                      label="Wajibkan bukti transaksi"
+                      disabled={!canEditRoom}
+                      onChange={(v) => patchRoom({ requireTransactionProof: v })}
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-4 py-5">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-fg">Wajib Bukti Transfer (Patungan)</p>
+                      <p className="mt-0.5 text-xs text-subtle">
+                        Minta unggah bukti saat menandai lunas pada tagihan patungan opsional.
+                      </p>
+                    </div>
+                    <Toggle
+                      checked={room.requireProof}
+                      disabled={!canEditRoom}
+                      label="Wajib Bukti Transfer"
+                      onChange={(v) => patchRoom({ requireProof: v })}
+                    />
+                  </div>
+                </div>
+              </section>
+            )}
+
+            {/* 2. PENGHUNI */}
+            {tab === "penghuni" && (
+              <section className="animate-rise" aria-label="Pengaturan Penghuni">
+                <div className="border-b border-line pb-4">
+                  <h2 className="title-soft text-lg font-semibold">Penghuni</h2>
+                  <p className="mt-0.5 text-sm text-muted">
+                    Atur penghuni kamar, peran Admin Kamar, status sedang pergi, serta QRIS opsional.
+                  </p>
+                </div>
+
+                {members.length === 0 ? (
+                  <p className="my-5 rounded-xl border border-dashed border-line px-4 py-6 text-center text-sm text-subtle">
+                    Belum ada penghuni. Tambahkan minimal dua orang di bawah.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-[var(--line)]">
+                    {members.map((m, i) => {
+                      const memberIsAdmin = m.id === state.adminMemberId;
+                      const memberColorOpt = getMemberColorOption(m.color);
+                      return (
+                        <div key={m.id} className="py-4">
+                          <div className="flex flex-wrap items-center gap-3">
+                            <Avatar name={m.name} index={i} size={32} />
+                            <input
+                              className={`input min-w-0 flex-1 basis-36 py-1.5 font-medium ${
+                                memberColorOpt ? memberColorOpt.textCls : ""
+                              } ${!canEditRoom ? "cursor-not-allowed opacity-70" : ""}`}
+                              value={m.name}
+                              disabled={!canEditRoom}
+                              aria-label={`Nama penghuni ${i + 1}`}
+                              onChange={(e) => patchMemberSafe(m.id, { name: e.target.value })}
+                            />
+                            <div className="flex items-center gap-2.5">
+                              <span className="text-xs text-muted">Sedang Pergi</span>
+                              <Toggle
+                                checked={m.away}
+                                disabled={!canEditRoom}
+                                label={`Sedang Pergi: ${m.name}`}
+                                onChange={(v) => {
+                                  if (!canEditRoom) return;
+                                  updateState((s) => setAway(s, m.id, v));
+                                }}
+                              />
+                              {canEditRoom && !memberIsAdmin && (
+                                <button
+                                  type="button"
+                                  className="btn btn-ghost btn-icon btn-sm"
+                                  onClick={() => removeMember(m)}
+                                  aria-label={`Hapus ${m.name}`}
+                                >
+                                  <Trash2 size={15} />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="mt-2.5 flex flex-wrap items-center gap-2 pl-11">
+                            {memberIsAdmin ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-accent-soft px-2.5 py-0.5 text-xs font-medium text-accent">
+                                <ShieldCheck size={12} />
+                                Admin Kamar
+                              </span>
+                            ) : (
+                              canEditRoom && (
+                                <button
+                                  type="button"
+                                  className="btn btn-ghost btn-sm"
+                                  onClick={() => handleTransferAdmin(m)}
+                                >
+                                  <ShieldCheck size={13} />
+                                  Jadikan Admin
+                                </button>
+                              )
+                            )}
+
+                            <input
+                              ref={(el) => {
+                                fileRefs.current[m.id] = el;
+                              }}
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              onChange={(e) => {
+                                const f = e.target.files?.[0];
+                                e.target.value = "";
+                                if (f) void onQris(m, f);
+                              }}
+                            />
+                            {m.qris ? (
+                              <>
+                                <span
+                                  className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                                    m.qris.verified ? "bg-ok-soft text-ok" : "bg-warn-soft text-warn"
+                                  }`}
+                                >
+                                  {m.qris.verified ? <BadgeCheck size={13} /> : <CircleAlert size={13} />}
+                                  {m.qris.verified ? "QRIS Terverifikasi" : "QRIS Tersimpan"}
+                                </span>
+                                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setViewing(m)}>
+                                  <Eye size={13} />
+                                  Lihat
+                                </button>
+                                {canEditRoom && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      className="btn btn-ghost btn-sm"
+                                      disabled={busy === m.id}
+                                      onClick={() => fileRefs.current[m.id]?.click()}
+                                    >
+                                      {busy === m.id ? (
+                                        <Loader2 size={13} className="animate-spin" />
+                                      ) : (
+                                        <RefreshCw size={13} />
+                                      )}
+                                      Ganti
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="btn btn-ghost btn-sm"
+                                      onClick={() => patchMemberSafe(m.id, { qris: null })}
+                                    >
+                                      <Trash2 size={13} />
+                                      Hapus
+                                    </button>
+                                  </>
+                                )}
+                              </>
+                            ) : (
+                              canEditRoom && (
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  disabled={busy === m.id}
+                                  onClick={() => fileRefs.current[m.id]?.click()}
+                                >
+                                  {busy === m.id ? <Loader2 size={13} className="animate-spin" /> : <ImageUp size={13} />}
+                                  Tambah QRIS (Opsional)
+                                </button>
+                              )
+                            )}
+                            {qrisError[m.id] && <p className="w-full text-xs text-bad">{qrisError[m.id]}</p>}
+                          </div>
+
+                          {/* Optional Per-User Color Swatch Picker (ONLY inside Pengaturan Kamar -> Penghuni) */}
+                          <div className="mt-2.5 flex flex-wrap items-center gap-2 pl-11">
+                            <span className="text-[11.5px] text-subtle">Warna nama:</span>
+                            <div
+                              className="flex flex-wrap items-center gap-1.5"
+                              role="radiogroup"
+                              aria-label={`Pilih warna nama untuk ${m.name}`}
+                            >
+                              <button
+                                type="button"
+                                role="radio"
+                                aria-checked={!m.color}
+                                disabled={!canEditRoom}
+                                title="Default (tanpa warna khusus)"
+                                onClick={() => patchMemberSafe(m.id, { color: undefined })}
+                                className={`inline-flex h-5 items-center rounded-full border px-2 text-[10.5px] font-medium transition-colors ${
+                                  !m.color
+                                    ? "border-[var(--line-strong)] bg-surface2 text-fg"
+                                    : "border-line bg-surface text-subtle hover:text-fg"
+                                } ${!canEditRoom ? "cursor-not-allowed opacity-60" : ""}`}
+                              >
+                                Default
+                              </button>
+                              {MEMBER_COLOR_OPTIONS.map((opt) => {
+                                const active = m.color === opt.id;
+                                return (
+                                  <button
+                                    key={opt.id}
+                                    type="button"
+                                    role="radio"
+                                    aria-checked={active}
+                                    aria-label={`Warna ${opt.label} untuk ${m.name}`}
+                                    title={opt.label}
+                                    disabled={!canEditRoom}
+                                    onClick={() => patchMemberSafe(m.id, { color: active ? undefined : opt.id })}
+                                    className={`h-4 w-4 rounded-full transition-transform ${opt.swatchCls} ${
+                                      active
+                                        ? "scale-110 ring-2 ring-[var(--fg)] ring-offset-2 ring-offset-[var(--surface)]"
+                                        : "opacity-80 hover:scale-110 hover:opacity-100"
+                                    } ${!canEditRoom ? "cursor-not-allowed opacity-50" : ""}`}
+                                  />
+                                );
+                              })}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {canEditRoom && (
+                  <form
+                    className="mt-4 flex gap-2 border-t border-line pt-4"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      addMember();
+                    }}
+                  >
+                    <input
+                      className="input"
+                      placeholder="Tambah nama penghuni baru"
+                      value={newName}
+                      onChange={(e) => setNewName(e.target.value)}
+                    />
+                    <button type="submit" className="btn btn-secondary" disabled={!newName.trim()}>
+                      <Plus size={16} />
+                      Tambah
+                    </button>
+                  </form>
+                )}
+              </section>
+            )}
+
+            {/* 3. TUGAS & GILIRAN (Mode AI Default + Manual) */}
+            {tab === "tugas" && (
+              <section className="animate-rise" aria-label="Pengaturan Tugas dan Giliran">
+                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-4">
+                  <div>
+                    <h2 className="title-soft text-lg font-semibold">Tugas &amp; Giliran</h2>
+                    <p className="mt-0.5 text-sm text-muted">
+                      Atur setiap tugas sebagai <strong>Piket Bergilir</strong>,{" "}
+                      <strong>Tugas Rutin</strong>, atau <strong>Giliran Beli</strong>.
+                    </p>
+                  </div>
+
+                  {canEditRoom && (
+                    <div
+                      className="inline-flex rounded-xl border border-line bg-surface2 p-1"
+                      role="tablist"
+                      aria-label="Mode pengaturan tugas"
+                    >
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={setupMode === "ai"}
+                        onClick={() => setSetupMode("ai")}
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                          setupMode === "ai"
+                            ? "bg-surface text-fg shadow-xs"
+                            : "text-muted hover:text-fg"
+                        }`}
+                      >
+                        <Sparkles size={13} className={setupMode === "ai" ? "text-accent" : ""} />
+                        Mode AI
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={setupMode === "manual"}
+                        onClick={() => setSetupMode("manual")}
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                          setupMode === "manual"
+                            ? "bg-surface text-fg shadow-xs"
+                            : "text-muted hover:text-fg"
+                        }`}
+                      >
+                        <SlidersHorizontal size={13} />
+                        Manual
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {canEditRoom && setupMode === "ai" ? (
+                  <div className="mt-5 flex flex-col gap-4">
+                    <div className="rounded-xl border border-line bg-surface2/60 p-4">
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <p className="flex items-center gap-1.5 text-sm font-medium text-fg">
+                            <Sparkles size={15} className="text-accent" />
+                            Jelaskan rencana tugas &amp; aturan kamarmu
+                          </p>
+                          <p className="mt-1 text-xs leading-relaxed text-muted">
+                            Tulis saja dalam bahasa sehari-hari. AI akan menyusun jadwal, membagi giliran awal secara
+                            adil ke semua penghuni ({members.filter((m) => !m.away).length} aktif), serta mengatur
+                            budget atau aturan bukti jika disebutkan.
+                          </p>
+                        </div>
+                        {(aiMessages.length > 0 || aiPreview) && (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm shrink-0 text-xs"
+                            onClick={resetAiSetup}
+                            disabled={aiBusy}
+                          >
+                            <RefreshCw size={12} />
+                            Mulai ulang
+                          </button>
+                        )}
+                      </div>
+
+                      {aiMessages.length === 0 && (
+                        <div className="mt-3">
+                          <p className="mb-1.5 text-[11px] font-medium text-subtle">Contoh cepat:</p>
+                          <div className="flex flex-wrap gap-1.5">
+                            {AI_SETUP_EXAMPLES.map((ex) => (
+                              <button
+                                key={ex}
+                                type="button"
+                                disabled={aiBusy}
+                                onClick={() => setAiPrompt(ex)}
+                                className="rounded-lg border border-line bg-surface px-2.5 py-1.5 text-left text-xs text-prose transition-colors hover:border-line-strong hover:bg-surface2"
+                              >
+                                {ex}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {aiMessages.length > 0 && (
+                        <div className="mt-3.5 flex flex-col gap-2 border-t border-line pt-3.5">
+                          {aiMessages.map((msg, idx) => (
+                            <div
+                              key={idx}
+                              className={`rounded-xl px-3 py-2 text-[13px] leading-relaxed ${
+                                msg.role === "user"
+                                  ? "ml-6 bg-surface text-fg ring-1 ring-inset ring-[var(--line)]"
+                                  : "mr-6 bg-accent-soft/60 text-prose ring-1 ring-inset ring-[color-mix(in_srgb,var(--accent)_22%,transparent)]"
+                              }`}
+                            >
+                              <span className="mb-0.5 block text-[10.5px] font-medium text-subtle">
+                                {msg.role === "user" ? "Rencana Admin" : "Sekamar AI"}
+                              </span>
+                              {msg.content}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      <form
+                        className="mt-3.5 flex flex-col gap-2.5"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          void handleGenerateSetup();
+                        }}
+                      >
+                        <textarea
+                          rows={3}
+                          value={aiPrompt}
+                          disabled={aiBusy}
+                          onChange={(e) => setAiPrompt(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && !e.shiftKey) {
+                              e.preventDefault();
+                              void handleGenerateSetup();
+                            }
+                          }}
+                          placeholder={
+                            isAwaitingClarification
+                              ? "Tulis jawaban singkat untuk pertanyaan AI di atas..."
+                              : aiPreview
+                                ? "Ingin ubah nominal atau jadwal? Contoh: \"galonnya 25rb, token 150rb\" atau \"piket sampah 3 hari\"..."
+                                : "Contoh: Buang sampah piket 7 hari, sapu & pel tiap 3 hari, beli galon 20rb, budget bulanan 400rb, wajib bukti struk..."
+                          }
+                          className="input resize-none py-2.5 text-sm leading-relaxed"
+                        />
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11.5px] text-subtle">
+                            Enter untuk kirim · Shift+Enter untuk baris baru
+                          </span>
+                          <button
+                            type="submit"
+                            className="btn btn-primary btn-sm"
+                            disabled={aiBusy || !aiPrompt.trim()}
+                          >
+                            {aiBusy ? <Loader2 size={14} className="animate-spin" /> : <Send size={13} />}
+                            {aiBusy
+                              ? "Menyusun jadwal…"
+                              : isAwaitingClarification
+                                ? "Kirim Jawaban"
+                                : aiPreview
+                                  ? "Perbarui Jadwal"
+                                  : "Buat Jadwal dengan AI"}
+                          </button>
+                        </div>
+                      </form>
+
+                      {aiError && (
+                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-danger-soft px-3 py-2 text-xs text-danger">
+                          <span className="flex items-center gap-1.5">
+                            <AlertTriangle size={13} className="shrink-0" />
+                            {aiError}
+                          </span>
+                          {(aiPrompt.trim() || aiLastFailedPrompt) && (
+                            <button
+                              type="button"
+                              disabled={aiBusy}
+                              onClick={() =>
+                                void handleGenerateSetup(aiPrompt.trim() || aiLastFailedPrompt || undefined)
+                              }
+                              className="inline-flex shrink-0 items-center gap-1 rounded-md bg-surface px-2.5 py-1 text-[11.5px] font-medium text-fg ring-1 ring-inset ring-[var(--line)] transition-colors hover:bg-surface2"
+                            >
+                              <RefreshCw size={11} />
+                              Coba Lagi
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {aiPreview?.status === "ready" && aiPreview.tasks && aiPreview.tasks.length > 0 && (
+                      <div className="rounded-xl border border-line bg-surface p-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
+                          <div>
+                            <h3 className="text-sm font-semibold text-fg">
+                              Pratinjau Jadwal &amp; Pembagian Giliran ({aiPreview.tasks.length} tugas)
+                            </h3>
+                            {aiPreview.summary && (
+                              <p className="mt-0.5 text-xs text-muted">{aiPreview.summary}</p>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {typeof aiPreview.monthlyBudget === "number" && (
+                              <span className="rp rounded-full bg-surface2 px-2.5 py-0.5 text-[11px] font-medium text-prose ring-1 ring-inset ring-[var(--line)]">
+                                {aiPreview.monthlyBudget > 0
+                                  ? `Budget: ${formatRp(aiPreview.monthlyBudget)}`
+                                  : "Tanpa batas budget"}
+                              </span>
+                            )}
+                            {typeof aiPreview.requireProof === "boolean" && (
+                              <span className="rounded-full bg-surface2 px-2.5 py-0.5 text-[11px] font-medium text-prose ring-1 ring-inset ring-[var(--line)]">
+                                Bukti transaksi: {aiPreview.requireProof ? "Wajib" : "Opsional"}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <ul className="divide-y divide-[var(--line)]">
+                          {aiPreview.tasks.map((t, idx) => {
+                            const starter = members.find((m) => m.id === t.currentAssigneeId)?.name ?? "—";
+                            const orderNames = t.rotationOrder
+                              .map((id) => members.find((m) => m.id === id)?.name)
+                              .filter(Boolean)
+                              .join(" → ");
+                            const cadence =
+                              t.mode === "shift"
+                                ? `Piket Bergilir · ${t.durationDays} hari`
+                                : t.mode === "interval"
+                                  ? `Tugas Rutin · Tiap ${t.intervalDays} hari`
+                                  : "Giliran Beli";
+                            return (
+                              <li key={`${t.name}-${idx}`} className="flex flex-wrap items-center justify-between gap-2 py-3">
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="text-sm font-medium text-fg">{t.name}</span>
+                                    <span
+                                      className={`rp rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                                        t.cost > 0
+                                          ? "bg-accent-soft text-accent"
+                                          : "bg-surface2 text-subtle"
+                                      }`}
+                                    >
+                                      {t.cost > 0 ? formatRp(t.cost) : "Gratis"}
+                                    </span>
+                                  </div>
+                                  <p className="mt-0.5 text-xs text-muted">
+                                    {cadence}
+                                    {orderNames ? ` · Urutan: ${orderNames}` : ""}
+                                  </p>
+                                </div>
+                                <span className="shrink-0 rounded-full bg-ok-soft px-2.5 py-1 text-xs font-medium text-ok">
+                                  Mulai: {starter}
+                                </span>
+                              </li>
+                            );
+                          })}
+                        </ul>
+
+                        {aiApplied && (
+                          <p className="mt-3 flex items-center gap-1.5 rounded-lg bg-ok-soft px-3 py-2 text-xs font-medium text-ok">
+                            <CheckCircle2 size={14} className="shrink-0" />
+                            Pengaturan tugas berhasil diterapkan dan disinkronkan ke kamar.
+                          </p>
+                        )}
+
+                        <div className="mt-4 flex flex-wrap items-center justify-end gap-2 border-t border-line pt-3">
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => applyGeneratedSetup(true)}
+                          >
+                            <SlidersHorizontal size={13} />
+                            Ubah di Manual
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            onClick={() => applyGeneratedSetup(false)}
+                          >
+                            <Check size={14} />
+                            Terapkan ke Kamar
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {chores.length > 0 && !aiPreview && (
+                      <div className="flex items-center justify-between rounded-xl border border-line bg-surface px-3.5 py-2.5 text-xs text-muted">
+                        <span>
+                          Saat ini kamar memiliki <strong className="text-fg">{chores.length} tugas</strong> aktif.
+                        </span>
+                        <button
+                          type="button"
+                          className="font-medium text-accent hover:underline"
+                          onClick={() => setSetupMode("manual")}
+                        >
+                          Lihat &amp; edit manual
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    {aiApplied && (
+                      <p className="mt-4 flex items-center gap-1.5 rounded-xl bg-ok-soft px-3.5 py-2.5 text-xs font-medium text-ok">
+                        <CheckCircle2 size={14} className="shrink-0" />
+                        Jadwal dari AI sudah diterapkan — kamu bisa menyesuaikan detail setiap tugas di bawah.
+                      </p>
+                    )}
+
+                    {chores.length === 0 ? (
+                      <p className="my-5 rounded-xl border border-dashed border-line px-4 py-6 text-center text-sm text-subtle">
+                        Belum ada tugas. Tambah sendiri atau pilih saran di bawah.
+                      </p>
+                    ) : (
+                  <div className="divide-y divide-[var(--line)]">
+                    {chores.map((c) => {
+                      const cost = c.cost ?? 0;
+                      const safeDuration = clampDays(c.durationDays, 7);
+                      const safeInterval = clampDays(c.intervalDays, 1);
+                      const order = getValidOrder(c, members);
+                      const effId = getEffectiveAssignee(c, members, nowDate);
+                      const previewLine = buildSchedulePreview(c, members, nowDate);
+                      return (
+                        <div key={c.id} className="flex flex-col gap-3.5 py-5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <input
+                              className={`input min-w-0 flex-[1_1_11rem] py-1.5 font-medium ${
+                                !canEditRoom ? "cursor-not-allowed opacity-70" : ""
+                              }`}
+                              value={c.name}
+                              disabled={!canEditRoom}
+                              aria-label="Nama tugas"
+                              placeholder="Nama tugas"
+                              onChange={(e) => patchChoreSafe(c.id, { name: e.target.value })}
+                            />
+                            <select
+                              className={`input w-[10.5rem] py-1.5 ${!canEditRoom ? "cursor-not-allowed opacity-70" : ""}`}
+                              value={c.mode}
+                              disabled={!canEditRoom}
+                              aria-label="Mode giliran"
+                              onChange={(e) => switchChoreMode(c, e.target.value as ChoreMode)}
+                            >
+                              <option value="shift">Piket Bergilir</option>
+                              <option value="interval">Tugas Rutin</option>
+                              <option value="event">Giliran Beli</option>
+                            </select>
+                            {canEditRoom && (
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-icon btn-sm"
+                                aria-label={`Hapus tugas ${c.name}`}
+                                onClick={() => {
+                                  if (!canEditRoom) return;
+                                  updateState((s) => ({ ...s, chores: s.chores.filter((x) => x.id !== c.id) }));
+                                }}
+                              >
+                                <Trash2 size={16} />
+                              </button>
+                            )}
+                          </div>
+
+                          {c.mode === "shift" ? (
+                            <div className="flex flex-col gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <div className="flex items-center gap-2 text-xs font-medium text-muted">
+                                  <span>Selama</span>
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    max={365}
+                                    inputMode="numeric"
+                                    disabled={!canEditRoom}
+                                    aria-label={`Durasi hari piket untuk ${c.name}`}
+                                    className={`input rp w-[4.5rem] py-1 text-center ${
+                                      !canEditRoom ? "cursor-not-allowed opacity-70" : ""
+                                    }`}
+                                    value={safeDuration}
+                                    onChange={(e) => {
+                                      const parsed = parseInt(e.target.value, 10);
+                                      if (Number.isFinite(parsed) && parsed >= 1) {
+                                        updateShiftDuration(c, parsed);
+                                      }
+                                    }}
+                                  />
+                                  <span>hari</span>
+                                </div>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {SHIFT_PRESETS.map((preset) => (
+                                    <button
+                                      key={preset}
+                                      type="button"
+                                      disabled={!canEditRoom}
+                                      aria-pressed={safeDuration === preset}
+                                      onClick={() => updateShiftDuration(c, preset)}
+                                      className={`btn btn-sm px-2.5 py-1 text-xs ${
+                                        safeDuration === preset ? "btn-primary" : "btn-secondary"
+                                      }`}
+                                    >
+                                      {preset} hari
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                              <p className="text-xs leading-relaxed text-subtle">{previewLine}</p>
+                            </div>
+                          ) : c.mode === "interval" ? (
+                            <div className="flex flex-col gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <div className="flex items-center gap-2 text-xs font-medium text-muted">
+                                  <span>Setiap</span>
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    max={365}
+                                    inputMode="numeric"
+                                    disabled={!canEditRoom}
+                                    aria-label={`Interval hari rutin untuk ${c.name}`}
+                                    className={`input rp w-[4.5rem] py-1 text-center ${
+                                      !canEditRoom ? "cursor-not-allowed opacity-70" : ""
+                                    }`}
+                                    value={safeInterval}
+                                    onChange={(e) => {
+                                      const parsed = parseInt(e.target.value, 10);
+                                      if (Number.isFinite(parsed) && parsed >= 1) {
+                                        patchChoreSafe(c.id, { intervalDays: clampDays(parsed, 1) });
+                                      }
+                                    }}
+                                  />
+                                  <span>hari</span>
+                                </div>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {INTERVAL_PRESETS.map((preset) => (
+                                    <button
+                                      key={preset}
+                                      type="button"
+                                      disabled={!canEditRoom}
+                                      aria-pressed={safeInterval === preset}
+                                      onClick={() => patchChoreSafe(c.id, { intervalDays: preset })}
+                                      className={`btn btn-sm px-2.5 py-1 text-xs ${
+                                        safeInterval === preset ? "btn-primary" : "btn-secondary"
+                                      }`}
+                                    >
+                                      {preset} hari
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                              <p className="text-xs leading-relaxed text-subtle">{previewLine}</p>
+                            </div>
+                          ) : (
+                            <p className="text-xs leading-relaxed text-subtle">{previewLine}</p>
+                          )}
+
+                          {/* Reorderable Urutan Giliran */}
+                          {order.length > 0 && (
+                            <div className="rounded-xl border border-line bg-surface2 p-3">
+                              <div className="mb-2 flex items-center justify-between gap-2">
+                                <span className="text-xs font-medium text-muted">Urutan Giliran</span>
+                                <span className="text-[11px] text-subtle">
+                                  {c.mode === "shift"
+                                    ? "Geser urutan agar #1 mulai hari ini"
+                                    : "Berputar mengikuti urutan di bawah"}
+                                </span>
+                              </div>
+                              <ul className="flex flex-col gap-1.5">
+                                {order.map((memberId, idx) => {
+                                  const m = members.find((x) => x.id === memberId);
+                                  if (!m) return null;
+                                  const isCurrent = memberId === effId;
+                                  return (
+                                    <li
+                                      key={memberId}
+                                      className="flex items-center justify-between gap-2 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[13px]"
+                                    >
+                                      <div className="flex min-w-0 items-center gap-2">
+                                        <span className="rp w-5 text-xs text-subtle">#{idx + 1}</span>
+                                        <span
+                                          className={`truncate font-medium ${memberNameColorClass(members, memberId, "text-fg")}`}
+                                        >
+                                          {m.name}
+                                        </span>
+                                        {m.away && (
+                                          <span className="rounded-full bg-surface2 px-2 py-0.5 text-[10.5px] text-subtle">
+                                            Sedang Pergi
+                                          </span>
+                                        )}
+                                        {isCurrent && (
+                                          <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[10.5px] font-medium text-accent">
+                                            {c.mode === "shift" ? "Periode ini" : "Giliran aktif"}
+                                          </span>
+                                        )}
+                                      </div>
+                                      {canEditRoom && (
+                                        <div className="flex shrink-0 items-center gap-1">
+                                          <button
+                                            type="button"
+                                            className="btn btn-ghost btn-icon h-7 w-7"
+                                            disabled={idx === 0}
+                                            onClick={() => moveInRotation(c, idx, -1)}
+                                            aria-label={`Naikkan ${m.name} pada urutan ${c.name}`}
+                                          >
+                                            <ChevronUp size={14} />
+                                          </button>
+                                          <button
+                                            type="button"
+                                            className="btn btn-ghost btn-icon h-7 w-7"
+                                            disabled={idx === order.length - 1}
+                                            onClick={() => moveInRotation(c, idx, 1)}
+                                            aria-label={`Turunkan ${m.name} pada urutan ${c.name}`}
+                                          >
+                                            <ChevronDown size={14} />
+                                          </button>
+                                        </div>
+                                      )}
+                                    </li>
+                                  );
+                                })}
+                              </ul>
+                            </div>
+                          )}
+
+                          {/* Optional Cost & Category */}
+                          <div className="flex flex-col gap-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-xs font-medium text-muted">Perkiraan Biaya (Opsional)</span>
+                              <span
+                                className={`rp rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                                  cost > 0
+                                    ? "bg-accent-soft text-accent"
+                                    : "bg-surface2 text-subtle ring-1 ring-inset ring-[var(--line)]"
+                                }`}
+                              >
+                                {choreCostLabel(c)}
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                              <div className={`input-group py-1.5 ${!canEditRoom ? "opacity-70" : ""}`}>
+                                <span className="rp shrink-0 select-none text-sm font-medium text-subtle">Rp</span>
+                                <input
+                                  inputMode="numeric"
+                                  disabled={!canEditRoom}
+                                  aria-label={`Biaya tugas untuk ${c.name}`}
+                                  className="input-bare rp"
+                                  value={cost ? formatRp(cost).replace("Rp ", "") : ""}
+                                  placeholder="0 (gratis)"
+                                  onChange={(e) => patchChoreSafe(c.id, { cost: parseRupiahInput(e.target.value) })}
+                                />
+                              </div>
+                              <select
+                                className={`input py-1.5 ${!canEditRoom ? "cursor-not-allowed opacity-70" : ""}`}
+                                disabled={!canEditRoom}
+                                aria-label={`Kategori biaya untuk ${c.name}`}
+                                value={c.category ?? "Lainnya"}
+                                onChange={(e) => patchChoreSafe(c.id, { category: e.target.value as Category })}
+                              >
+                                {CATEGORIES.map((cat) => (
+                                  <option key={cat} value={cat}>
+                                    Kategori: {cat}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {canEditRoom && (
+                  <div className="mt-4 border-t border-line pt-4">
+                    <button type="button" className="btn btn-secondary w-full" onClick={() => addChore()}>
+                      <Plus size={16} />
+                      Tambah Tugas
+                    </button>
+
+                    {suggestions.length > 0 && (
+                      <div className="mt-4">
+                        <p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-muted">
+                          <Sparkles size={14} />
+                          Saran untuk {room.type}
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          {suggestions.map((sug) => (
+                            <button
+                              key={sug.name}
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() =>
+                                addChore(sug.name, sug.mode, sug.durationDays, sug.intervalDays, sug.cost, sug.category)
+                              }
+                            >
+                              <Plus size={13} />
+                              {sug.name}
+                              {sug.cost > 0 && (
+                                <span className="rp text-[11px] text-subtle">({formatRp(sug.cost)})</span>
+                              )}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+                  </>
+                )}
+              </section>
+            )}
+
+            {/* 4. BUDGET (Master Toggle + Dedicated Editor + Status + Category Breakdown) */}
+            {tab === "budget" && (
+              <section className="animate-rise" aria-label="Pengaturan Budget Bulanan">
+                <div className="border-b border-line pb-4">
+                  <h2 className="title-soft text-lg font-semibold">Budget Bulanan</h2>
+                  <p className="mt-0.5 text-sm text-muted">
+                    Atur batas pengeluaran kamar bulan ini dan pantau rincian pemakaian per kategori.
+                  </p>
+                </div>
+
+                {/* Master Admin-only toggle at the very top of Budget tab */}
+                <div className="flex items-center justify-between gap-4 border-b border-line py-5">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-fg">Aktifkan Budget Bulanan</p>
+                    <p className="mt-0.5 text-xs text-subtle">
+                      Matikan jika kamar tidak menggunakan fitur batas budget bulanan.
+                    </p>
+                  </div>
+                  <Toggle
+                    checked={room.budgetEnabled}
+                    disabled={!canEditRoom}
+                    label="Aktifkan Budget Bulanan"
+                    onChange={(v) => patchRoom({ budgetEnabled: v })}
+                  />
+                </div>
+
+                {!room.budgetEnabled ? (
+                  <p className="mt-5 rounded-2xl border border-line bg-surface2 px-4 py-4 text-sm text-muted">
+                    Fitur budget sedang dinonaktifkan untuk kamar ini.
+                  </p>
+                ) : (
+                  <>
+                    {/* Live Budget Status Card */}
+                    <div className="mt-5 rounded-2xl border border-line bg-surface2 p-4">
+                      {room.budget > 0 ? (
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-xs text-subtle">Status budget bulan ini</p>
+                            <span
+                              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${budgetMeta.cls}`}
+                            >
+                              <budgetMeta.Icon size={13} />
+                              {budgetMeta.label}
+                            </span>
+                          </div>
+                          <div className="mt-1.5 flex items-baseline justify-between gap-2">
+                            <p
+                              className={`rp text-xl font-semibold ${
+                                isOverBudget ? "text-bad" : bSnap.status === "hampir" ? "text-warn" : "text-fg"
+                              }`}
+                            >
+                              {isOverBudget
+                                ? `Lewat ${formatRp(bSnap.total - room.budget)}`
+                                : `Sisa ${formatRp(room.budget - bSnap.total)}`}
+                            </p>
+                            <span className="rp text-sm font-medium text-muted">{bSnap.pct}% terpakai</span>
+                          </div>
+                          <p className="rp mt-1 text-xs text-subtle">
+                            Terpakai {formatRp(bSnap.total)} dari {formatRp(room.budget)}
+                          </p>
+                          <div
+                            className="mt-2.5 h-2 overflow-hidden rounded-full bg-surface"
+                            role="progressbar"
+                            aria-valuenow={clampedPct}
+                            aria-valuemin={0}
+                            aria-valuemax={100}
+                          >
+                            <div
+                              className={`h-full rounded-full bg-gradient-to-r ${budgetMeta.grad}`}
+                              style={{ width: `${clampedPct}%` }}
+                            />
+                          </div>
+                        </div>
+                      ) : (
+                        <div>
+                          <p className="text-xs text-subtle">Budget bulanan belum diatur</p>
+                          <p className="rp mt-0.5 text-lg font-semibold text-fg">
+                            Terpakai bulan ini: {formatRp(bSnap.total)}
+                          </p>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Monthly Cap Editor with explicit Simpan button */}
+                    <div className="divide-y divide-[var(--line)]">
+                      <div className="py-5">
+                        <label htmlFor="budget-cap" className="block text-sm font-medium text-fg">
+                          Batas Budget Bulanan (Opsional)
+                        </label>
+                        <p className="mt-0.5 text-xs text-subtle">
+                          Isi 0 atau kosongkan jika kamar tidak menggunakan batas budget bulanan.
+                        </p>
+                        <div className="mt-3 flex gap-2">
+                          <div className={`input-group flex-1 ${!canEditRoom ? "opacity-70" : ""}`}>
+                            <span className="rp shrink-0 select-none text-sm font-medium text-subtle">Rp</span>
+                            <input
+                              id="budget-cap"
+                              inputMode="numeric"
+                              disabled={!canEditRoom}
+                              className="input-bare rp"
+                              value={budgetDraft ? formatRp(budgetDraft).replace("Rp ", "") : ""}
+                              placeholder="100.000"
+                              onChange={(e) => setBudgetDraft(parseRupiahInput(e.target.value))}
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-primary shrink-0"
+                            disabled={!canEditRoom}
+                            onClick={saveBudget}
+                          >
+                            {budgetSaved ? <Check size={14} /> : null}
+                            {budgetSaved ? "Tersimpan" : "Simpan"}
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* 5-Category Breakdown */}
+                      <div className="py-5">
+                        <p className="mb-2.5 text-sm font-medium text-fg">Rincian per Kategori (Bulan Ini)</p>
+                        <ul className="divide-y divide-[var(--line)] rounded-xl border border-line bg-surface px-3.5">
+                          {CATEGORIES.map((cat) => (
+                            <li key={cat} className="flex items-center justify-between py-2.5 text-[13.5px]">
+                              <span className="flex items-center gap-2 text-muted">
+                                {CAT_ICON[cat]}
+                                {cat}
+                              </span>
+                              <span className="rp font-medium text-fg">{formatRp(catTotals[cat])}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </section>
+            )}
+
+            {/* 5. AKSESIBILITAS */}
+            {tab === "aksesibilitas" && (
+              <section className="animate-rise" aria-label="Pengaturan Aksesibilitas">
+                <div className="border-b border-line pb-4">
+                  <h2 className="title-soft text-lg font-semibold">Aksesibilitas</h2>
+                  <p className="mt-0.5 text-sm text-muted">
+                    Tersinkron langsung dengan menu Aksesibilitas di bilah samping dan tersimpan di perangkat ini.
+                  </p>
+                </div>
+
+                <div className="divide-y divide-[var(--line)]">
+                  <div className="flex flex-col gap-3 py-5 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-fg">Ukuran Teks</p>
+                      <p className="mt-0.5 text-xs text-subtle">Perbesar teks di seluruh aplikasi secara proporsional.</p>
+                    </div>
+                    <div
+                      className="grid grid-cols-3 gap-1 rounded-xl border border-line bg-surface2 p-1 sm:w-64"
+                      role="radiogroup"
+                      aria-label="Ukuran Teks"
+                    >
+                      {SCALES.map((s) => {
+                        const active = a11y.textScale === s.value;
+                        return (
+                          <button
+                            key={s.value}
+                            type="button"
+                            role="radio"
+                            aria-checked={active}
+                            onClick={() => updateA11y({ textScale: s.value })}
+                            className={`rounded-lg px-2 py-1.5 text-center text-xs font-medium transition-colors ${
+                              active ? "bg-cta text-cta-fg" : "text-muted hover:text-fg"
+                            }`}
+                          >
+                            <span className="block">{s.label}</span>
+                            <span className="block text-[10px] font-normal opacity-80">{s.pct}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-4 py-5">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-fg">Kontras Tinggi (WCAG AAA)</p>
+                      <p className="mt-0.5 text-xs text-subtle">
+                        Garis batas tegas, tanpa kaca transparan, teks minimal kontras 7:1, dan garis fokus tebal.
+                      </p>
+                    </div>
+                    <Toggle
+                      checked={a11y.highContrast}
+                      label="Kontras Tinggi"
+                      onChange={(v) => updateA11y({ highContrast: v })}
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-4 py-5">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-fg">Kurangi Animasi</p>
+                      <p className="mt-0.5 text-xs text-subtle">
+                        Nonaktifkan transisi dan animasi geser di seluruh antarmuka.
+                      </p>
+                    </div>
+                    <Toggle
+                      checked={a11y.reduceMotion}
+                      label="Kurangi Animasi"
+                      onChange={(v) => updateA11y({ reduceMotion: v })}
+                    />
+                  </div>
+
+                  <div className="flex flex-col gap-3 py-5">
+                    <div className="flex items-center justify-between gap-4">
+                      <div className="min-w-0">
+                        <p className="flex items-center gap-1.5 text-sm font-medium text-fg">
+                          <Volume2 size={15} className="text-accent" />
+                          Bacakan Balasan Otomatis
+                        </p>
+                        <p className="mt-0.5 text-xs text-subtle">
+                          {ttsSupported
+                            ? "Setiap balasan baru dari Asisten Sekamar dibacakan otomatis dalam bahasa Indonesia."
+                            : "Pembaca suara tidak didukung di browser ini."}
+                        </p>
+                      </div>
+                      <Toggle
+                        checked={a11y.autoSpeak && ttsSupported}
+                        label="Bacakan Balasan Otomatis"
+                        onChange={(v) => {
+                          if (!ttsSupported) return;
+                          if (!v) stopSpeaking();
+                          updateA11y({ autoSpeak: v });
+                        }}
+                      />
+                    </div>
+                    {ttsSupported && (
+                      <div>
+                        <button type="button" className="btn btn-secondary btn-sm" onClick={stopSpeaking}>
+                          <VolumeX size={14} />
+                          Hentikan Suara
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </section>
+            )}
+
+            {isOnboarding && (
+              <div className="mt-8 border-t border-line pt-5">
+                <button type="button" className="btn btn-primary w-full py-3 text-[15px]" onClick={saveAndReturn}>
+                  Simpan &amp; Mulai
+                </button>
+              </div>
+            )}
+          </div>
+        </main>
+      </div>
+
+      {viewing?.qris && (
+        <Modal title={`QRIS ${viewing.name}`} onClose={() => setViewing(null)}>
+          <div className="flex flex-col items-center gap-3 text-center">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={viewing.qris.image}
+              alt={`QRIS ${viewing.name}`}
+              className="w-full max-w-[16rem] rounded-2xl border border-line bg-white"
+            />
+            <p className="text-sm font-medium text-fg">{viewing.qris.accountName}</p>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}
