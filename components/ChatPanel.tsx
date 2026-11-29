@@ -15,6 +15,7 @@ import {
   Mic,
   MicOff,
   Paperclip,
+  Users,
   Volume2,
   VolumeX,
   X,
@@ -294,7 +295,7 @@ export default function ChatPanel({
               <Logo size={32} />
             </div>
             <div className="min-w-0 flex-1">
-              <div className="card rounded-2xl p-3.5 sm:p-5">
+              <div data-tutorial="sitrep-card" className="card rounded-2xl p-3.5 sm:p-5">
                 {/* ZONE 1: Viewer's personalized briefing & direct actions */}
                 <RichText text={sitrep.greetingText} members={state.members} />
 
@@ -387,17 +388,20 @@ export default function ChatPanel({
 
                 {/* ZONE 2: Roommates' effective turns today (inline, >=sm expanded, <sm collapsed with chevron, skipped if empty) */}
                 {sitrep.roommateTurns.length > 0 && (
-                  <div className="mt-3 border-t border-line pt-2.5 sm:pt-3">
-                    {/* Mobile (<sm): compact 1-line tappable trigger */}
+                  <div className="mt-3 border-t border-line pt-3">
+                    {/* Mobile (<sm): prominent section header + chevron toggle */}
                     <button
                       type="button"
                       onClick={() => setRoommatesExpanded((v) => !v)}
                       aria-expanded={roommatesExpanded}
-                      className="flex w-full items-center justify-between gap-2 rounded-lg py-1 text-left text-[12px] font-medium text-muted transition-colors hover:text-fg sm:hidden"
+                      className="flex w-full items-center justify-between gap-2 rounded-lg py-0.5 text-left transition-colors hover:opacity-85 sm:hidden"
                     >
-                      <span>
-                        {tr(lang, "Giliran teman sekamar", "Roommates' turns")} ·{" "}
-                        <span className="rp text-fg">
+                      <span className="flex min-w-0 items-center gap-2">
+                        <Users size={14} className="shrink-0 text-subtle" aria-hidden="true" />
+                        <span className="truncate text-[13px] font-semibold text-fg">
+                          {tr(lang, "Giliran teman sekamar", "Roommates' turns")}
+                        </span>
+                        <span className="rp shrink-0 rounded-full bg-surface2 px-2 py-0.5 text-[11px] font-medium text-muted">
                           {totalRoommateTasks} {tr(lang, "tugas", "tasks")}
                         </span>
                       </span>
@@ -407,10 +411,16 @@ export default function ChatPanel({
                       />
                     </button>
 
-                    {/* Desktop/Tablet (>=sm): muted section header */}
-                    <p className="hidden text-[12px] font-medium text-muted sm:block">
-                      {tr(lang, "Giliran teman sekamar", "Roommates' turns")}
-                    </p>
+                    {/* Desktop/Tablet (>=sm): strengthened section header */}
+                    <div className="hidden items-center gap-2 sm:flex">
+                      <Users size={14} className="shrink-0 text-subtle" aria-hidden="true" />
+                      <span className="text-[13px] font-semibold text-fg">
+                        {tr(lang, "Giliran teman sekamar", "Roommates' turns")}
+                      </span>
+                      <span className="rp rounded-full bg-surface2 px-2 py-0.5 text-[11px] font-medium text-muted">
+                        {totalRoommateTasks} {tr(lang, "tugas", "tasks")}
+                      </span>
+                    </div>
 
                     <div className={`${roommatesExpanded ? "mt-2 block" : "hidden"} sm:mt-2 sm:block`}>
                       <div className="flex flex-col gap-2.5">
@@ -746,6 +756,7 @@ export default function ChatPanel({
           )}
 
           <form
+            data-tutorial="chat-composer"
             className="card flex h-[52px] items-center gap-1.5 rounded-full px-2 transition-colors focus-within:border-[var(--input-focus)] sm:gap-2 sm:px-2.5"
             onSubmit={(e) => {
               e.preventDefault();

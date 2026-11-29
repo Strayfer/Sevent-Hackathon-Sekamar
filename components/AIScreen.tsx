@@ -21,7 +21,6 @@ import {
   Pencil,
   Plus,
   ReceiptText,
-  RotateCcw,
   Settings,
   ShieldCheck,
   SlidersHorizontal,
@@ -35,6 +34,7 @@ import { Avatar, IconBadge, Logo, Toggle } from "./ui";
 import ChatPanel from "./ChatPanel";
 import CalendarModal from "./CalendarModal";
 import BudgetAnalyticsModal from "./BudgetAnalyticsModal";
+import DemoClockPopover from "./DemoClockPopover";
 import { ChoresModal, ManualModal, PatunganModal, SejarahModal } from "./Modals";
 import {
   getA11yServerSnapshot,
@@ -50,13 +50,12 @@ import { buildBudgetInsight } from "@/lib/analytics";
 import { guessCategory } from "@/lib/assistant";
 import { getCurrentAccessToken } from "@/lib/auth";
 import { budgetSnapshot } from "@/lib/budget";
-import { getEffectiveNow, getOffsetDays, getServerOffsetDays, setOffsetDays, subscribeClock } from "@/lib/clock";
+import { getEffectiveNow, getOffsetDays, getServerOffsetDays, subscribeClock } from "@/lib/clock";
 import { formatRp } from "@/lib/format";
 import { setLang, tr, useLang } from "@/lib/i18n";
 import { memberNameColorClass } from "@/lib/memberColors";
 import { activePatunganBills, unpaidShareCount } from "@/lib/patungan";
 import {
-  formatLongIndoDate,
   formatShortIndoDate,
   getEffectiveAssignee,
   getLocalDateStr,
@@ -64,6 +63,12 @@ import {
   isIntervalTaskDue,
   turnLabel,
 } from "@/lib/rotation";
+import {
+  getCurrentTutorialStep,
+  getTutorialServerSnapshot,
+  getTutorialSnapshot,
+  subscribeTutorial,
+} from "@/lib/tutorial";
 import {
   getSnapshot,
   getSyncStatusServerSnapshot,
@@ -744,6 +749,29 @@ export default function AIScreen({
     getSyncStatusSnapshot,
     getSyncStatusServerSnapshot,
   );
+  const tutorial = useSyncExternalStore(subscribeTutorial, getTutorialSnapshot, getTutorialServerSnapshot);
+  const tutorialOpenedDrawerRef = useRef(false);
+
+  // Coordinate mobile drawer & desktop sidebar programmatically for tutorial nav-* steps (and close cleanly on skip/complete)
+  useEffect(() => {
+    const step = getCurrentTutorialStep(tutorial);
+    if (step && step.screen === "ai" && step.mobileDrawer) {
+      const raf = window.requestAnimationFrame(() => {
+        if (window.innerWidth < 1024) {
+          tutorialOpenedDrawerRef.current = true;
+          setMobileOpen(true);
+        } else {
+          setSidebarOpen(true);
+        }
+      });
+      return () => window.cancelAnimationFrame(raf);
+    }
+    if (tutorialOpenedDrawerRef.current) {
+      tutorialOpenedDrawerRef.current = false;
+      const raf = window.requestAnimationFrame(() => setMobileOpen(false));
+      return () => window.cancelAnimationFrame(raf);
+    }
+  }, [tutorial]);
 
   useEffect(() => {
     if (!mobileOpen) return;
@@ -1243,11 +1271,11 @@ export default function AIScreen({
         </button>
       </div>
 
-      {/* Compact Primary CTA: + Catat Aktivitas */}
-      <div className="px-3 pb-4 pt-1">
+      {/* Compact Secondary CTA: + Catat Aktivitas (demoted so chat composer stays the sole solid-primary action) */}
+      <div className="px-3 pb-3.5 pt-1">
         <button
           type="button"
-          className="btn btn-primary h-9 w-full justify-center rounded-xl text-[13px] font-medium"
+          className="btn btn-secondary btn-sm h-8 w-full justify-center rounded-xl text-[12.5px] font-medium"
           disabled={state.members.length === 0 || isReadOnlyDemo}
           onClick={() => {
             if (isReadOnlyDemo) return;
@@ -1255,7 +1283,7 @@ export default function AIScreen({
             setModal("manual");
           }}
         >
-          <Plus size={15} />
+          <Plus size={14} />
           {tr(lang, "Catat Aktivitas", "Log Activity")}
         </button>
       </div>
@@ -1266,6 +1294,7 @@ export default function AIScreen({
         <div className="flex flex-col gap-1.5">
           <button
             type="button"
+            data-tutorial="nav-giliran"
             onClick={() => {
               setMobileOpen(false);
               setModal("chores");
@@ -1283,6 +1312,7 @@ export default function AIScreen({
 
           <button
             type="button"
+            data-tutorial="nav-sejarah"
             onClick={() => {
               setMobileOpen(false);
               setModal("sejarah");
@@ -1300,6 +1330,7 @@ export default function AIScreen({
 
           <button
             type="button"
+            data-tutorial="nav-kalender"
             onClick={() => {
               setMobileOpen(false);
               setModal("calendar");
@@ -1318,6 +1349,7 @@ export default function AIScreen({
           {/* Single unified Budget & Analytics navigation entry (Budget | Consumption | Workload) */}
           <button
             type="button"
+            data-tutorial="nav-analytics"
             onClick={handleOpenBudgetAnalytics}
             title="Buka Budget & Analytics (Budget, Consumption, Workload)"
             aria-label="Buka Budget & Analytics"
@@ -1539,65 +1571,13 @@ export default function AIScreen({
         )}
 
         <div className="relative flex min-h-0 flex-1 flex-col">
-          {/* Non-modal Top-Left Floating Demo Time-Travel Popover (Admin only, chat remains interactive underneath) */}
+          {/* Non-modal Draggable Top-Right Floating Demo Time-Travel Popover (Admin only) */}
           {isAdmin && clockPopoverOpen && (
-            <div
-              role="dialog"
-              aria-modal="false"
-              aria-label={tr(lang, "Kontrol Waktu Demo", "Demo Time Controls")}
-              className="card animate-rise absolute left-3 top-3 z-30 w-[260px] max-w-[calc(100vw-24px)] rounded-2xl p-3 shadow-lg"
-            >
-              <div className="flex items-center justify-between gap-2 border-b border-line pb-2">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-fg">
-                  <CalendarClock size={14} className="text-amber-500" />
-                  <span>{tr(lang, "Waktu Demo", "Demo Time")}</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setClockPopoverOpen(false)}
-                  aria-label={tr(lang, "Tutup kontrol waktu demo", "Close demo time controls")}
-                  className="flex h-6 w-6 items-center justify-center rounded-full text-subtle transition-colors hover:bg-surface2 hover:text-fg"
-                >
-                  <X size={13} />
-                </button>
-              </div>
-
-              <div className="mt-2.5 flex items-center justify-between gap-2">
-                <span className="rp text-[12.5px] font-medium text-fg">{formatLongIndoDate(todayStr)}</span>
-                {demoOffsetDays !== 0 && (
-                  <span className="rp shrink-0 rounded-full bg-warn-soft px-2 py-0.5 text-[10.5px] font-semibold text-warn">
-                    {demoOffsetDays > 0 ? `+${demoOffsetDays}` : demoOffsetDays} {tr(lang, "hari", "d")}
-                  </span>
-                )}
-              </div>
-
-              <div className="mt-2.5 grid grid-cols-4 gap-1.5">
-                {([-7, -1, 1, 7] as const).map((delta) => (
-                  <button
-                    key={delta}
-                    type="button"
-                    onClick={() => setOffsetDays(getOffsetDays() + delta)}
-                    className="btn btn-secondary btn-sm rp h-7 rounded-lg px-0 text-[11.5px]"
-                    title={tr(lang, `Geser ${delta > 0 ? `+${delta}` : delta} hari`, `Shift ${delta} days`)}
-                  >
-                    {delta > 0 ? `+${delta}` : delta}
-                  </button>
-                ))}
-              </div>
-
-              <div className="mt-2 flex items-center justify-between gap-2 pt-0.5">
-                <span className="text-[11px] text-subtle">{tr(lang, "Geser hari lokal", "Local day offset")}</span>
-                <button
-                  type="button"
-                  disabled={demoOffsetDays === 0}
-                  onClick={() => setOffsetDays(0)}
-                  className="btn btn-ghost btn-sm h-7 rounded-lg px-2 text-[11.5px] font-medium text-accent hover:bg-accent-soft disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  <RotateCcw size={11} />
-                  {tr(lang, "Hari Ini", "Today")}
-                </button>
-              </div>
-            </div>
+            <DemoClockPopover
+              todayStr={todayStr}
+              demoOffsetDays={demoOffsetDays}
+              onClose={() => setClockPopoverOpen(false)}
+            />
           )}
 
           <ChatPanel

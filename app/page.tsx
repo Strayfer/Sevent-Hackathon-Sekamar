@@ -6,6 +6,7 @@ import AuthScreen from "@/components/AuthScreen";
 import RoomHubScreen from "@/components/RoomHubScreen";
 import SetupScreen from "@/components/SetupScreen";
 import AIScreen from "@/components/AIScreen";
+import TutorialOverlay from "@/components/TutorialOverlay";
 import {
   extractInviteToken,
   fetchOrCreateProfile,
@@ -35,6 +36,15 @@ import {
   updateState,
 } from "@/lib/storage";
 import { supabase } from "@/lib/supabase";
+import {
+  closeTutorialWithoutComplete,
+  getCurrentTutorialStep,
+  getTutorialServerSnapshot,
+  getTutorialSnapshot,
+  isTutorialDone,
+  startTutorial,
+  subscribeTutorial,
+} from "@/lib/tutorial";
 import type { AppState, RoomMembershipSummary, UserProfile } from "@/lib/types";
 
 const emptySub = () => () => {};
@@ -43,6 +53,7 @@ export default function Page() {
   const mounted = useSyncExternalStore(emptySub, () => true, () => false);
   const state = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
   const localRoomPref = useSyncExternalStore(subscribeSession, getSessionSnapshot, getSessionServerSnapshot);
+  const tutorial = useSyncExternalStore(subscribeTutorial, getTutorialSnapshot, getTutorialServerSnapshot);
 
   // Real Supabase Auth session state
   const [authReady, setAuthReady] = useState(!supabase);
@@ -216,6 +227,7 @@ export default function Page() {
       setState(null, { pushRemote: false });
       setSyncStatus("offline");
       setNewlyCreated(false);
+      closeTutorialWithoutComplete();
       setHubToast({ message: "Kamar ini dihapus oleh Admin", tone: "warn" });
       if (authSession?.user) {
         void refreshUserRooms(authSession.user.id);
@@ -227,6 +239,17 @@ export default function Page() {
       unsubscribe();
     };
   }, [mounted, authSession?.user, activeRoomCode, refreshUserRooms]);
+
+  // Switch cleanly between SetupScreen and AIScreen as the guided tutorial steps progress
+  useEffect(() => {
+    const step = getCurrentTutorialStep(tutorial);
+    if (!step) return;
+    if (view === "hub") return;
+    if (step.screen !== view) {
+      const raf = window.requestAnimationFrame(() => setView(step.screen));
+      return () => window.cancelAnimationFrame(raf);
+    }
+  }, [tutorial, view]);
 
   useEffect(() => {
     if (!hubToast) return;
@@ -253,6 +276,10 @@ export default function Page() {
     if (opts?.newlyCreated) {
       setNewlyCreated(true);
       setView("setup");
+      const uid = authSession?.user?.id ?? profile?.id ?? null;
+      if (uid && !isTutorialDone(uid)) {
+        startTutorial(uid);
+      }
     } else {
       setNewlyCreated(false);
       setView("ai");
@@ -287,6 +314,7 @@ export default function Page() {
   }
 
   async function handleSignOut() {
+    closeTutorialWithoutComplete();
     await signOutAccount();
     setDemoState(null);
     setActiveMembership(null);
@@ -305,6 +333,7 @@ export default function Page() {
   }
 
   function handleExitReadOnlyDemo() {
+    closeTutorialWithoutComplete();
     setDemoState(null);
     setView("hub");
   }
@@ -318,32 +347,39 @@ export default function Page() {
     const demoMemberId = demoState.members[0]?.id ?? null;
     if (view === "setup") {
       return (
-        <SetupScreen
-          state={demoState}
-          activeMemberId={demoMemberId}
-          memberRole="member"
-          isReadOnlyDemo
-          isOnboarding={false}
-          initialTab="umum"
-          onDone={() => setView("ai")}
-          onGoHome={handleExitReadOnlyDemo}
-        />
+        <>
+          <SetupScreen
+            state={demoState}
+            activeMemberId={demoMemberId}
+            userId="demo-visitor"
+            memberRole="member"
+            isReadOnlyDemo
+            isOnboarding={false}
+            initialTab="umum"
+            onDone={() => setView("ai")}
+            onGoHome={handleExitReadOnlyDemo}
+          />
+          <TutorialOverlay />
+        </>
       );
     }
     return (
-      <AIScreen
-        state={demoState}
-        activeMemberId={demoMemberId}
-        memberRole="member"
-        userProfile={{ id: "demo-visitor", email: "demo@sekamar.app", displayName: "Pengunjung Demo" }}
-        myRooms={[]}
-        isReadOnlyDemo
-        onSwitchRoom={() => {}}
-        onOpenRoomHub={handleExitReadOnlyDemo}
-        onUpdateProfileName={async () => ({ ok: false, error: "Mode Demo hanya lihat." })}
-        onOpenSettings={() => setView("setup")}
-        onSignOut={handleExitReadOnlyDemo}
-      />
+      <>
+        <AIScreen
+          state={demoState}
+          activeMemberId={demoMemberId}
+          memberRole="member"
+          userProfile={{ id: "demo-visitor", email: "demo@sekamar.app", displayName: "Pengunjung Demo" }}
+          myRooms={[]}
+          isReadOnlyDemo
+          onSwitchRoom={() => {}}
+          onOpenRoomHub={handleExitReadOnlyDemo}
+          onUpdateProfileName={async () => ({ ok: false, error: "Mode Demo hanya lihat." })}
+          onOpenSettings={() => setView("setup")}
+          onSignOut={handleExitReadOnlyDemo}
+        />
+        <TutorialOverlay />
+      </>
     );
   }
 
@@ -388,61 +424,71 @@ export default function Page() {
 
   if (view === "setup") {
     return (
-      <SetupScreen
-        state={state}
-        activeMemberId={activeMembership.memberId}
-        memberRole={activeMembership.role}
-        isOnboarding={false}
-        initialTab={newlyCreated ? "tugas" : "umum"}
-        createdBanner={newlyCreated}
-        onDone={() => {
-          setNewlyCreated(false);
-          setView("ai");
-        }}
-        onGoHome={() => {
-          setNewlyCreated(false);
-          setView("hub");
-        }}
-        onBeforeDeleteRoom={(roomCode) => {
-          selfDeletingRoomRef.current = roomCode;
-        }}
-        onDeleteRoomCancel={() => {
-          selfDeletingRoomRef.current = null;
-        }}
-        onDeleteRoomSuccess={() => {
-          setActiveMembership(null);
-          setLocalSession(null);
-          setState(null, { pushRemote: false });
-          setSyncStatus("offline");
-          setNewlyCreated(false);
-          setHubToast({ message: "Kamar berhasil dihapus.", tone: "ok" });
-          if (authSession?.user) {
-            void refreshUserRooms(authSession.user.id);
-          }
-          setView("hub");
-        }}
-      />
+      <>
+        <SetupScreen
+          state={state}
+          activeMemberId={activeMembership.memberId}
+          userId={profile.id}
+          memberRole={activeMembership.role}
+          isOnboarding={false}
+          initialTab={newlyCreated ? "tugas" : "umum"}
+          createdBanner={newlyCreated}
+          onDone={() => {
+            setNewlyCreated(false);
+            setView("ai");
+          }}
+          onGoHome={() => {
+            setNewlyCreated(false);
+            closeTutorialWithoutComplete();
+            setView("hub");
+          }}
+          onBeforeDeleteRoom={(roomCode) => {
+            selfDeletingRoomRef.current = roomCode;
+          }}
+          onDeleteRoomCancel={() => {
+            selfDeletingRoomRef.current = null;
+          }}
+          onDeleteRoomSuccess={() => {
+            closeTutorialWithoutComplete();
+            setActiveMembership(null);
+            setLocalSession(null);
+            setState(null, { pushRemote: false });
+            setSyncStatus("offline");
+            setNewlyCreated(false);
+            setHubToast({ message: "Kamar berhasil dihapus.", tone: "ok" });
+            if (authSession?.user) {
+              void refreshUserRooms(authSession.user.id);
+            }
+            setView("hub");
+          }}
+        />
+        <TutorialOverlay />
+      </>
     );
   }
 
   return (
-    <AIScreen
-      state={state}
-      activeMemberId={activeMembership.memberId}
-      memberRole={activeMembership.role}
-      userProfile={profile}
-      myRooms={myRooms}
-      onSwitchRoom={(code) => void handleSwitchRoom(code)}
-      onOpenRoomHub={() => {
-        if (authSession.user) void refreshUserRooms(authSession.user.id);
-        setView("hub");
-      }}
-      onUpdateProfileName={handleUpdateProfileName}
-      onOpenSettings={() => {
-        setNewlyCreated(false);
-        setView("setup");
-      }}
-      onSignOut={() => void handleSignOut()}
-    />
+    <>
+      <AIScreen
+        state={state}
+        activeMemberId={activeMembership.memberId}
+        memberRole={activeMembership.role}
+        userProfile={profile}
+        myRooms={myRooms}
+        onSwitchRoom={(code) => void handleSwitchRoom(code)}
+        onOpenRoomHub={() => {
+          closeTutorialWithoutComplete();
+          if (authSession.user) void refreshUserRooms(authSession.user.id);
+          setView("hub");
+        }}
+        onUpdateProfileName={handleUpdateProfileName}
+        onOpenSettings={() => {
+          setNewlyCreated(false);
+          setView("setup");
+        }}
+        onSignOut={() => void handleSignOut()}
+      />
+      <TutorialOverlay />
+    </>
   );
 }

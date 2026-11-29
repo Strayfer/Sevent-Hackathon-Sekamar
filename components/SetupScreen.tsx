@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   Accessibility,
   AlertTriangle,
@@ -13,6 +13,7 @@ import {
   ChevronDown,
   ChevronUp,
   CircleAlert,
+  Compass,
   Droplets,
   Eye,
   ImageUp,
@@ -69,6 +70,13 @@ import {
   getValidOrder,
 } from "@/lib/rotation";
 import { setLocalSession, setState, toggleTheme, updateState } from "@/lib/storage";
+import {
+  getCurrentTutorialStep,
+  getTutorialServerSnapshot,
+  getTutorialSnapshot,
+  startTutorial,
+  subscribeTutorial,
+} from "@/lib/tutorial";
 import type { GenerateSetupResponse } from "@/app/api/generate-setup/route";
 import type { AppState, Category, Chore, ChoreMode, Member, Qris, RoomType } from "@/lib/types";
 
@@ -116,6 +124,7 @@ function patchChore(s: AppState, id: string, patch: Partial<Chore>): AppState {
 export default function SetupScreen({
   state,
   activeMemberId,
+  userId = null,
   memberRole,
   isReadOnlyDemo = false,
   isOnboarding,
@@ -129,6 +138,7 @@ export default function SetupScreen({
 }: {
   state: AppState;
   activeMemberId: string | null;
+  userId?: string | null;
   memberRole?: "admin" | "member";
   isReadOnlyDemo?: boolean;
   isOnboarding: boolean;
@@ -172,6 +182,18 @@ export default function SetupScreen({
 
   const a11y = useSyncExternalStore(subscribeA11y, getA11ySnapshot, getA11yServerSnapshot);
   const ttsSupported = useSyncExternalStore(emptySub, isSpeechSynthesisSupported, () => false);
+  const tutorial = useSyncExternalStore(subscribeTutorial, getTutorialSnapshot, getTutorialServerSnapshot);
+
+  // Sync SetupScreen tab & AI mode automatically as the guided tutorial advances
+  useEffect(() => {
+    const step = getCurrentTutorialStep(tutorial);
+    if (!step || step.screen !== "setup") return;
+    const raf = window.requestAnimationFrame(() => {
+      if (step.setupTab) setTab(step.setupTab);
+      if (step.setupMode) setSetupMode(step.setupMode);
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [tutorial]);
 
   const canEditRoom = !isReadOnlyDemo && (isOnboarding || isAdmin);
   const adminMember = members.find((m) => m.id === state.adminMemberId) ?? members[0] ?? null;
@@ -632,11 +654,20 @@ export default function SetupScreen({
         >
           {TABS.map((t) => {
             const active = tab === t.id;
+            const tutId =
+              t.id === "umum"
+                ? "tab-umum"
+                : t.id === "penghuni"
+                  ? "tab-penghuni"
+                  : t.id === "budget"
+                    ? "tab-budget"
+                    : undefined;
             return (
               <button
                 key={t.id}
                 type="button"
                 role="tab"
+                data-tutorial={tutId}
                 aria-selected={active}
                 onClick={() => setTab(t.id)}
                 className={`btn btn-sm shrink-0 rounded-full ${active ? "btn-primary" : "btn-ghost"}`}
@@ -659,11 +690,20 @@ export default function SetupScreen({
           <nav className="flex flex-col gap-1" role="tablist" aria-orientation="vertical">
             {TABS.map((t) => {
               const active = tab === t.id;
+              const tutId =
+                t.id === "umum"
+                  ? "tab-umum"
+                  : t.id === "penghuni"
+                    ? "tab-penghuni"
+                    : t.id === "budget"
+                      ? "tab-budget"
+                      : undefined;
               return (
                 <button
                   key={t.id}
                   type="button"
                   role="tab"
+                  data-tutorial={tutId}
                   aria-selected={active}
                   onClick={() => setTab(t.id)}
                   className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13.5px] font-medium transition-colors ${
@@ -796,37 +836,39 @@ export default function SetupScreen({
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between gap-4 py-5">
-                    <div className="min-w-0">
-                      <label htmlFor="remind" className="flex items-center gap-2 text-sm font-medium text-fg">
-                        <Bell size={15} className="text-muted" />
-                        Pengingat Harian
-                      </label>
-                      <p className="mt-0.5 text-xs text-subtle">Jam acuan harian untuk piket bergilir.</p>
+                  <div data-tutorial="umum-reminder" className="divide-y divide-[var(--line)]">
+                    <div className="flex items-center justify-between gap-4 py-5">
+                      <div className="min-w-0">
+                        <label htmlFor="remind" className="flex items-center gap-2 text-sm font-medium text-fg">
+                          <Bell size={15} className="text-muted" />
+                          Pengingat Harian
+                        </label>
+                        <p className="mt-0.5 text-xs text-subtle">Jam acuan harian untuk piket bergilir.</p>
+                      </div>
+                      <input
+                        id="remind"
+                        type="time"
+                        disabled={!canEditRoom}
+                        className={`input w-32 py-1.5 ${!canEditRoom ? "cursor-not-allowed opacity-70" : ""}`}
+                        value={room.reminderTime}
+                        onChange={(e) => patchRoom({ reminderTime: e.target.value })}
+                      />
                     </div>
-                    <input
-                      id="remind"
-                      type="time"
-                      disabled={!canEditRoom}
-                      className={`input w-32 py-1.5 ${!canEditRoom ? "cursor-not-allowed opacity-70" : ""}`}
-                      value={room.reminderTime}
-                      onChange={(e) => patchRoom({ reminderTime: e.target.value })}
-                    />
-                  </div>
 
-                  <div className="flex items-center justify-between gap-4 py-5">
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-fg">Wajibkan bukti transaksi</p>
-                      <p className="mt-0.5 text-xs text-subtle">
-                        Jika aktif, setiap catatan pengeluaran atau giliran beli wajib melampirkan foto struk / QRIS.
-                      </p>
+                    <div className="flex items-center justify-between gap-4 py-5">
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-fg">Wajibkan bukti transaksi</p>
+                        <p className="mt-0.5 text-xs text-subtle">
+                          Jika aktif, setiap catatan pengeluaran atau giliran beli wajib melampirkan foto struk / QRIS.
+                        </p>
+                      </div>
+                      <Toggle
+                        checked={room.requireTransactionProof}
+                        label="Wajibkan bukti transaksi"
+                        disabled={!canEditRoom}
+                        onChange={(v) => patchRoom({ requireTransactionProof: v })}
+                      />
                     </div>
-                    <Toggle
-                      checked={room.requireTransactionProof}
-                      label="Wajibkan bukti transaksi"
-                      disabled={!canEditRoom}
-                      onChange={(v) => patchRoom({ requireTransactionProof: v })}
-                    />
                   </div>
 
                   <div className="flex items-center justify-between gap-4 py-5">
@@ -842,6 +884,35 @@ export default function SetupScreen({
                       label="Wajib Bukti Transfer"
                       onChange={(v) => patchRoom({ requireProof: v })}
                     />
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-4 py-5">
+                    <div className="min-w-0">
+                      <p className="flex items-center gap-2 text-sm font-medium text-fg">
+                        <Compass size={15} className="text-muted" />
+                        {tr(lang, "Panduan Sekamar", "Sekamar Walkthrough")}
+                      </p>
+                      <p className="mt-0.5 text-xs text-subtle">
+                        {tr(
+                          lang,
+                          "Putar ulang tur singkat cara mengatur tugas, undangan, dan menggunakan asisten.",
+                          "Replay the guided tour of task setup, invitations, and the assistant.",
+                        )}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTab("tugas");
+                        setSetupMode("ai");
+                        resetAiSetup();
+                        startTutorial(userId);
+                      }}
+                      className="btn btn-secondary btn-sm shrink-0"
+                    >
+                      <Compass size={14} />
+                      {tr(lang, "Putar Ulang Tutorial", "Replay Tutorial")}
+                    </button>
                   </div>
                 </div>
 
@@ -1075,12 +1146,25 @@ export default function SetupScreen({
                   </div>
                 )}
 
-                {canEditRoom && !isReadOnlyDemo && (
-                  <RoomInvitesPanel
-                    roomCode={state.roomCode}
-                    roomName={room.name}
-                    members={members}
-                  />
+                {canEditRoom && !isReadOnlyDemo ? (
+                  <div data-tutorial="penghuni-invites">
+                    <RoomInvitesPanel
+                      roomCode={state.roomCode}
+                      roomName={room.name}
+                      members={members}
+                    />
+                  </div>
+                ) : (
+                  <div
+                    data-tutorial="penghuni-invites"
+                    className="mt-4 rounded-xl border border-line bg-surface2 px-3.5 py-3 text-xs text-muted"
+                  >
+                    {tr(
+                      lang,
+                      "Undangan privat dikelola oleh Admin Kamar.",
+                      "Private room invitations are managed by the Room Admin.",
+                    )}
+                  </div>
                 )}
               </section>
             )}
@@ -1099,6 +1183,7 @@ export default function SetupScreen({
 
                   {canEditRoom && (
                     <div
+                      data-tutorial="setup-mode-switch"
                       className="inline-flex rounded-xl border border-line bg-surface2 p-1"
                       role="tablist"
                       aria-label="Mode pengaturan tugas"
@@ -1137,7 +1222,7 @@ export default function SetupScreen({
 
                 {canEditRoom && setupMode === "ai" ? (
                   <div className="mt-5 flex flex-col gap-4">
-                    <div className="rounded-xl border border-line bg-surface2/60 p-4">
+                    <div data-tutorial="setup-ai-box" className="rounded-xl border border-line bg-surface2/60 p-4">
                       <div className="flex items-start justify-between gap-3">
                         <div>
                           <p className="flex items-center gap-1.5 text-sm font-medium text-fg">
@@ -1164,7 +1249,7 @@ export default function SetupScreen({
                       </div>
 
                       {aiMessages.length === 0 && (
-                        <div className="mt-3">
+                        <div data-tutorial="setup-examples" className="mt-3">
                           <p className="mb-1.5 text-[11px] font-medium text-subtle">Contoh cepat:</p>
                           <div className="flex flex-wrap gap-1.5">
                             {AI_SETUP_EXAMPLES.map((ex) => (
@@ -1720,7 +1805,10 @@ export default function SetupScreen({
                 </div>
 
                 {!room.budgetEnabled ? (
-                  <p className="mt-5 rounded-2xl border border-line bg-surface2 px-4 py-4 text-sm text-muted">
+                  <p
+                    data-tutorial="budget-cap"
+                    className="mt-5 rounded-2xl border border-line bg-surface2 px-4 py-4 text-sm text-muted"
+                  >
                     Fitur budget sedang dinonaktifkan untuk kamar ini.
                   </p>
                 ) : (
@@ -1778,7 +1866,7 @@ export default function SetupScreen({
 
                     {/* Monthly Cap Editor with explicit Simpan button */}
                     <div className="divide-y divide-[var(--line)]">
-                      <div className="py-5">
+                      <div data-tutorial="budget-cap" className="py-5">
                         <label htmlFor="budget-cap" className="block text-sm font-medium text-fg">
                           Batas Budget Bulanan (Opsional)
                         </label>
