@@ -39,7 +39,7 @@ import {
   getShiftInfo,
   getSuccessionQueue,
 } from "@/lib/rotation";
-import { formatRp, parseRupiahInput, shortHash } from "@/lib/format";
+import { formatRp, isReceiptAmountMatch, parseRupiahInput, shortHash } from "@/lib/format";
 import { categoryLabel, tr, useLang } from "@/lib/i18n";
 import { proofMeta } from "@/lib/image";
 import { memberNameColorClass } from "@/lib/memberColors";
@@ -72,26 +72,19 @@ export function ConfirmPaidChoreModal({
   onClose: () => void;
 }) {
   const lang = useLang();
-  const [amount, setAmount] = useState(chore.cost ?? 0);
+  const expectedAmount = chore.cost ?? 0;
   const [proofImage, setProofImage] = useState<string | null>(null);
   const [ocrResult, setOcrResult] = useState<VerifyReceiptResult | null>(null);
   const [verifying, setVerifying] = useState(false);
 
   const isAdmin = memberRole ? memberRole === "admin" : !!activeMemberId && activeMemberId === state.adminMemberId;
-  const requireTransactionProof = state.room.requireTransactionProof;
   const invalidReceipt = !!ocrResult && !ocrResult.isValidReceipt;
-  const blockedByProof = verifying || (requireTransactionProof && (!proofImage || invalidReceipt));
-
-  function handleOcrResult(res: VerifyReceiptResult | null) {
-    setOcrResult(res);
-    if (res?.isValidReceipt && typeof res.amount === "number" && res.amount > 0) {
-      setAmount(res.amount);
-    }
-  }
+  const amountMismatch =
+    expectedAmount > 0 && (!ocrResult?.isValidReceipt || !isReceiptAmountMatch(ocrResult.amount, expectedAmount));
+  const blockedByProof = verifying || !proofImage || invalidReceipt || amountMismatch;
 
   function confirm() {
-    if (verifying) return;
-    if (requireTransactionProof && (!proofImage || invalidReceipt)) return;
+    if (blockedByProof) return;
     const ocrSummary = ocrResult?.isValidReceipt && !ocrResult.fallback ? ocrResult.summary : undefined;
     updateState((s) =>
       doneChore(
@@ -101,7 +94,7 @@ export function ConfirmPaidChoreModal({
         undefined,
         undefined,
         getEffectiveNow(isAdmin),
-        amount,
+        expectedAmount,
         proofImage ?? undefined,
         ocrSummary,
         undefined,
@@ -117,8 +110,8 @@ export function ConfirmPaidChoreModal({
         <p className="text-[13px] text-muted">
           {tr(
             lang,
-            "Unggah foto struk/QRIS dan konfirmasi nominal sebelum dicatat ke Sejarah dan memutar giliran ke penghuni berikutnya.",
-            "Upload a receipt/QRIS photo and confirm the amount before recording to History and rotating to the next roommate.",
+            "Unggah foto struk/QRIS sesuai nominal tugas sebelum dicatat ke Sejarah dan memutar giliran ke penghuni berikutnya.",
+            "Upload a matching receipt/QRIS photo before recording to History and rotating to the next roommate.",
           )}
         </p>
 
@@ -126,15 +119,14 @@ export function ConfirmPaidChoreModal({
           <label className="mb-1.5 block text-xs font-medium text-muted" htmlFor="paid-chore-amt">
             {tr(lang, "Nominal", "Amount")}
           </label>
-          <div className="input-group">
+          <div className="input-group opacity-75">
             <span className="rp shrink-0 select-none text-sm font-medium text-subtle">Rp</span>
             <input
               id="paid-chore-amt"
-              inputMode="numeric"
-              className="input-bare rp"
-              value={amount ? formatRp(amount).replace("Rp ", "") : ""}
-              onChange={(e) => setAmount(parseRupiahInput(e.target.value))}
-              placeholder="0"
+              readOnly
+              aria-readonly="true"
+              className="input-bare rp cursor-not-allowed"
+              value={expectedAmount ? formatRp(expectedAmount).replace("Rp ", "") : "0"}
             />
           </div>
         </div>
@@ -142,12 +134,12 @@ export function ConfirmPaidChoreModal({
         <ProofUploader
           id="paid-chore-proof"
           value={proofImage}
-          required={requireTransactionProof}
+          required={true}
           expectedTask={chore.name}
-          expectedAmount={amount || chore.cost}
+          expectedAmount={expectedAmount}
           ocrResult={ocrResult}
           onChange={setProofImage}
-          onOcrResult={handleOcrResult}
+          onOcrResult={setOcrResult}
           onVerifyingChange={setVerifying}
         />
 
@@ -307,11 +299,14 @@ export function ManualModal({
   const effectivePaidBy = isAdmin ? paidBy : (activeMemberId ?? paidBy);
   const requireTransactionProof = state.room.requireTransactionProof;
   const invalidReceipt = !!ocrResult && !ocrResult.isValidReceipt;
-  const blockedByProof = verifying || (requireTransactionProof && (!proofImage || invalidReceipt));
+  const amountMismatch =
+    !!proofImage && amount > 0 && !!ocrResult && (!ocrResult.isValidReceipt || !isReceiptAmountMatch(ocrResult.amount, amount));
+  const blockedByProof =
+    verifying || (requireTransactionProof && (!proofImage || invalidReceipt)) || amountMismatch;
 
   function handleOcrResult(res: VerifyReceiptResult | null) {
     setOcrResult(res);
-    if (res?.isValidReceipt && typeof res.amount === "number" && res.amount > 0) {
+    if (res?.isValidReceipt && amount <= 0 && typeof res.amount === "number" && res.amount > 0) {
       setAmount(res.amount);
     }
     if (res?.isValidReceipt && !title.trim() && res.itemGuess) {
@@ -326,6 +321,22 @@ export function ManualModal({
         invalidReceipt
           ? tr(lang, "Foto tidak terbaca sebagai struk / bukti QRIS. Unggah bukti yang valid.", "Photo not recognized as a valid receipt / QRIS. Upload a valid proof.")
           : tr(lang, "Wajib lampirkan foto struk / QRIS.", "Receipt / QRIS photo is required."),
+      );
+      return;
+    }
+    if (amountMismatch) {
+      setErr(
+        ocrResult?.amount != null
+          ? tr(
+              lang,
+              `Nominal bukti ${formatRp(ocrResult.amount)} tidak sesuai tugas ${formatRp(amount)}`,
+              `Receipt amount ${formatRp(ocrResult.amount)} does not match task ${formatRp(amount)}`,
+            )
+          : tr(
+              lang,
+              `Nominal bukti tidak terbaca — harus sesuai ${formatRp(amount)}`,
+              `Receipt amount unreadable — must match ${formatRp(amount)}`,
+            ),
       );
       return;
     }

@@ -56,7 +56,7 @@ import {
 import { getCurrentAccessToken } from "@/lib/auth";
 import { budgetSnapshot } from "@/lib/budget";
 import { getEffectiveNow, getOffsetDays, getServerOffsetDays, subscribeClock } from "@/lib/clock";
-import { formatRp } from "@/lib/format";
+import { formatReceiptMismatchMsg, formatRp, isReceiptAmountMatch } from "@/lib/format";
 import { setLang, tr, useLang } from "@/lib/i18n";
 import { memberNameColorClass } from "@/lib/memberColors";
 import { activePatunganBills, unpaidShareCount } from "@/lib/patungan";
@@ -927,8 +927,13 @@ export default function AIScreen({
 
       const matchedTask = findMatchingPaidTask(latestAfterUser, me.id, userIsAdmin, ocrResult, "", nowDate);
       if (matchedTask) {
+        const expectedCost = matchedTask.cost ?? 0;
+        if (expectedCost > 0 && ocrResult && !isReceiptAmountMatch(ocrResult.amount, expectedCost)) {
+          updateState((s) => pushMsg(s, "assistant", formatReceiptMismatchMsg(ocrResult.amount, expectedCost, lang)));
+          return false;
+        }
         const effId = getEffectiveAssignee(matchedTask, latestAfterUser.members, nowDate);
-        const resolvedCost = ocrResult?.amount && ocrResult.amount >= 100 ? ocrResult.amount : matchedTask.cost;
+        const resolvedCost = expectedCost > 0 ? expectedCost : (ocrResult?.amount ?? 0);
         if (maybePromptDuplicate(matchedTask.id, resolvedCost)) return false;
         updateState((s) =>
           doneChore(
@@ -1044,8 +1049,13 @@ export default function AIScreen({
         if (validProof && ocrResult?.isValidReceipt) {
           const matchedTask = findMatchingPaidTask(latestAfterUser, me.id, userIsAdmin, ocrResult, trimmedText, nowDate);
           if (matchedTask) {
+            const expectedCost = matchedTask.cost ?? 0;
+            if (expectedCost > 0 && !isReceiptAmountMatch(ocrResult.amount, expectedCost)) {
+              updateState((s) => pushMsg(s, "assistant", formatReceiptMismatchMsg(ocrResult.amount, expectedCost, lang)));
+              return false;
+            }
             const effId = getEffectiveAssignee(matchedTask, latestAfterUser.members, nowDate);
-            const resolvedCost = ocrResult.amount && ocrResult.amount >= 100 ? ocrResult.amount : matchedTask.cost;
+            const resolvedCost = expectedCost > 0 ? expectedCost : (ocrResult.amount ?? 0);
             if (maybePromptDuplicate(matchedTask.id, resolvedCost)) return false;
             updateState((s) =>
               doneChore(
@@ -1135,10 +1145,13 @@ export default function AIScreen({
           );
           return false;
         }
+        const taskCost = task.cost ?? 0;
         const resolvedCost =
-          typeof action.amount === "number" && action.amount > 0
-            ? action.amount
-            : ocrResult?.amount ?? task.cost ?? 0;
+          taskCost > 0
+            ? taskCost
+            : typeof action.amount === "number" && action.amount > 0
+              ? action.amount
+              : (ocrResult?.amount ?? 0);
         if (resolvedCost > 0 && latestAfterUser.room.requireTransactionProof && !validProof) {
           updateState((s) =>
             pushMsg(
@@ -1152,6 +1165,10 @@ export default function AIScreen({
               { card: { type: "chores" } },
             ),
           );
+          return false;
+        }
+        if (taskCost > 0 && (proofImage || ocrResult) && !isReceiptAmountMatch(ocrResult?.amount, taskCost)) {
+          updateState((s) => pushMsg(s, "assistant", formatReceiptMismatchMsg(ocrResult?.amount, taskCost, lang)));
           return false;
         }
         if (maybePromptDuplicate(task.id, resolvedCost)) return false;
@@ -1202,8 +1219,13 @@ export default function AIScreen({
             nowDate,
           );
           if (matchedTask) {
+            const expectedCost = matchedTask.cost ?? 0;
+            if (expectedCost > 0 && ocrResult && !isReceiptAmountMatch(ocrResult.amount, expectedCost)) {
+              updateState((s) => pushMsg(s, "assistant", formatReceiptMismatchMsg(ocrResult.amount, expectedCost, lang)));
+              return false;
+            }
             const effId = getEffectiveAssignee(matchedTask, latestAfterUser.members, nowDate);
-            const resolvedCost = amount >= 100 ? amount : matchedTask.cost;
+            const resolvedCost = expectedCost > 0 ? expectedCost : (amount >= 100 ? amount : 0);
             if (maybePromptDuplicate(matchedTask.id, resolvedCost)) return false;
             usedReceipt = !!(receipt || proofImage);
             updateState((s) =>
@@ -1221,6 +1243,10 @@ export default function AIScreen({
             );
             return usedReceipt;
           }
+        }
+        if (amount >= 100 && validProof && ocrResult && typeof action.amount === "number" && action.amount > 0 && !isReceiptAmountMatch(ocrResult.amount, action.amount)) {
+          updateState((s) => pushMsg(s, "assistant", formatReceiptMismatchMsg(ocrResult.amount, action.amount!, lang)));
+          return false;
         }
         if (amount < 100) {
           updateState((s) => pushMsg(s, "assistant", data.reply!));

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { CheckCircle2, CircleAlert, ImageUp, Loader2, Trash2, X } from "lucide-react";
 import { getCurrentAccessToken } from "@/lib/auth";
-import { formatRp } from "@/lib/format";
+import { formatRp, isReceiptAmountMatch } from "@/lib/format";
 import { type Lang, getLang, tr, useLang } from "@/lib/i18n";
 import { compressReceiptImage } from "@/lib/image";
 import type { VerifyReceiptResult } from "@/lib/types";
@@ -258,14 +258,40 @@ export function ProofUploader({
               ocrResult.fallback ? (
                 <p className="text-[11.5px] text-muted">{ocrResult.summary}</p>
               ) : ocrResult.isValidReceipt ? (
-                <div className="flex flex-col gap-1">
-                  <span className="inline-flex w-fit items-center gap-1 rounded-full bg-ok-soft px-2 py-0.5 text-[11px] font-medium text-ok">
-                    <CheckCircle2 size={12} />
-                    {tr(lang, "Terverifikasi AI", "AI Verified")}
-                    {ocrResult.amount ? ` · ${formatRp(ocrResult.amount)}` : ""}
-                  </span>
-                  {ocrResult.merchant && <p className="truncate text-[11px] text-subtle">{ocrResult.merchant}</p>}
-                </div>
+                (() => {
+                  const hasExpected = typeof expectedAmount === "number" && expectedAmount > 0;
+                  const amountMatches = !hasExpected || isReceiptAmountMatch(ocrResult.amount, expectedAmount);
+                  if (!amountMatches) {
+                    return (
+                      <p className="flex items-start gap-1.5 text-[11.5px] font-medium text-bad">
+                        <CircleAlert size={13} className="mt-0.5 shrink-0" />
+                        <span>
+                          {ocrResult.amount != null
+                            ? tr(
+                                lang,
+                                `Nominal bukti ${formatRp(ocrResult.amount)} tidak sesuai tugas ${formatRp(expectedAmount)}`,
+                                `Receipt amount ${formatRp(ocrResult.amount)} does not match task ${formatRp(expectedAmount)}`,
+                              )
+                            : tr(
+                                lang,
+                                `Nominal bukti tidak terbaca — harus sesuai tugas ${formatRp(expectedAmount)}`,
+                                `Receipt amount unreadable — must match task ${formatRp(expectedAmount)}`,
+                              )}
+                        </span>
+                      </p>
+                    );
+                  }
+                  return (
+                    <div className="flex flex-col gap-1">
+                      <span className="inline-flex w-fit items-center gap-1 rounded-full bg-ok-soft px-2 py-0.5 text-[11px] font-medium text-ok">
+                        <CheckCircle2 size={12} />
+                        {tr(lang, "Terverifikasi AI", "AI Verified")}
+                        {ocrResult.amount ? ` · ${formatRp(ocrResult.amount)}` : ""}
+                      </span>
+                      {ocrResult.merchant && <p className="truncate text-[11px] text-subtle">{ocrResult.merchant}</p>}
+                    </div>
+                  );
+                })()
               ) : (
                 <p className="flex items-start gap-1.5 text-[11.5px] font-medium text-bad">
                   <CircleAlert size={13} className="mt-0.5 shrink-0" />

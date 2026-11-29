@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { budgetSnapshot } from "@/lib/budget";
-import { formatRp } from "@/lib/format";
+import { formatReceiptMismatchMsg, formatRp, isReceiptAmountMatch } from "@/lib/format";
 import { callGroqJson } from "@/lib/groq-client";
 import { verifyBearerUser } from "@/lib/serverAuth";
 import {
@@ -461,6 +461,23 @@ Balas HANYA 1 JSON valid:
       : null;
 
   let action = sanitizeAction(parsed.action);
+  let finalReply = replyText;
+
+  if (action?.type === "COMPLETE_TASK" && action.taskId) {
+    const matchedTask = roomState.chores.find((c) => c.id === action?.taskId);
+    if (matchedTask && matchedTask.mode !== "shift" && (matchedTask.cost ?? 0) > 0) {
+      if (hasProofImage && ocrResult && (!ocrResult.isValidReceipt || !isReceiptAmountMatch(ocrResult.amount, matchedTask.cost))) {
+        finalReply = !ocrResult.isValidReceipt
+          ? lang === "en"
+            ? "Photo not recognized as a valid receipt / QRIS."
+            : "Foto tidak terbaca sebagai struk / bukti QRIS."
+          : formatReceiptMismatchMsg(ocrResult.amount, matchedTask.cost, lang);
+        action = null;
+      } else {
+        action = { ...action, amount: matchedTask.cost };
+      }
+    }
+  }
 
   // Never allow OPEN_MODAL for view intents; convert them cleanly to inline cards
   if (action?.type === "OPEN_MODAL") {
@@ -478,7 +495,7 @@ Balas HANYA 1 JSON valid:
   }
 
   return NextResponse.json({
-    reply: replyText,
+    reply: finalReply,
     card: cardType,
     action,
   });

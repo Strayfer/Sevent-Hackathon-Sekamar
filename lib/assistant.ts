@@ -1,7 +1,7 @@
 import { buildLiveSitrep, doneChore, getLastPurchase, logEntry, pushMsg, setAway, swapChore } from "./actions";
 import { buildResponsibilityReport } from "./analytics";
 import { budgetSnapshot, currentMonthExpenses, monthTotal } from "./budget";
-import { formatRp } from "./format";
+import { formatReceiptMismatchMsg, formatRp, isReceiptAmountMatch } from "./format";
 import { type Lang, getLang, tr } from "./i18nCore";
 import { activePatunganBills, unpaidShareCount } from "./patungan";
 import { buildReminders } from "./reminders";
@@ -389,12 +389,24 @@ export function respond(
           usedReceipt: false,
         };
       }
+      if (
+        named.mode !== "shift" &&
+        (named.cost ?? 0) > 0 &&
+        validProofForPaid &&
+        ocrResult &&
+        !isReceiptAmountMatch(ocrResult.amount, named.cost)
+      ) {
+        return {
+          state: pushMsg(s, "assistant", formatReceiptMismatchMsg(ocrResult.amount, named.cost, lang)),
+          usedReceipt: false,
+        };
+      }
       const mentionedMember = isAdmin ? s.members.find((m) => t.includes(m.name.toLowerCase())) : undefined;
       const actorId = mentionedMember?.id ?? effId ?? me.id;
       if (!forceDuplicate && named.mode === "event") {
         const dup = checkRollingDuplicatePurchase(s, named.id, now, lang);
         if (dup) {
-          const payload = buildDuplicateConfirmReply(dup, ocrResult?.amount ?? named.cost, text, lang);
+          const payload = buildDuplicateConfirmReply(dup, named.cost, text, lang);
           return {
             state: pushMsg(s, "assistant", payload.reply, { card: payload.card }),
             usedReceipt: false,
@@ -409,7 +421,7 @@ export function respond(
           actorId,
           receipt ?? undefined,
           nowDate,
-          ocrResult?.amount ?? undefined,
+          undefined,
           proofImage ?? undefined,
           ocrSummary,
           undefined,
@@ -458,10 +470,16 @@ export function respond(
           usedReceipt: false,
         };
       }
+      if ((mine.cost ?? 0) > 0 && validProofForPaid && ocrResult && !isReceiptAmountMatch(ocrResult.amount, mine.cost)) {
+        return {
+          state: pushMsg(s, "assistant", formatReceiptMismatchMsg(ocrResult.amount, mine.cost, lang)),
+          usedReceipt: false,
+        };
+      }
       if (!forceDuplicate && mine.mode === "event") {
         const dup = checkRollingDuplicatePurchase(s, mine.id, now, lang);
         if (dup) {
-          const payload = buildDuplicateConfirmReply(dup, ocrResult?.amount ?? mine.cost, text, lang);
+          const payload = buildDuplicateConfirmReply(dup, mine.cost, text, lang);
           return {
             state: pushMsg(s, "assistant", payload.reply, { card: payload.card }),
             usedReceipt: false,
@@ -476,7 +494,7 @@ export function respond(
           me.id,
           receipt ?? undefined,
           nowDate,
-          ocrResult?.amount ?? undefined,
+          undefined,
           proofImage ?? undefined,
           ocrSummary,
           undefined,
@@ -641,6 +659,13 @@ export function respond(
           ),
           { card: { type: "manual_cta" } },
         ),
+        usedReceipt: false,
+      };
+    }
+
+    if (amt.amount > 0 && validProofForPaid && ocrResult && !isReceiptAmountMatch(ocrResult.amount, amt.amount)) {
+      return {
+        state: pushMsg(s, "assistant", formatReceiptMismatchMsg(ocrResult.amount, amt.amount, lang)),
         usedReceipt: false,
       };
     }
