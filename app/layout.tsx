@@ -20,7 +20,7 @@ export const metadata: Metadata = {
   title: "Sekamar",
   description: "Koordinator giliran tugas, bukti transaksi, dan sejarah kamar.",
   manifest: "/manifest.json",
-  icons: { icon: "/icon.svg", apple: "/icon.svg" },
+  icons: { icon: "/sekamar-logo.png", apple: "/sekamar-logo.png" },
   appleWebApp: {
     capable: true,
     title: "Sekamar",
@@ -38,7 +38,7 @@ export const viewport: Viewport = {
   ],
 };
 
-const bootScript = `try{var d=document.documentElement;var t=localStorage.getItem('sekamar:theme');d.dataset.theme=(t==='light'||t==='dark')?t:'dark';var a=JSON.parse(localStorage.getItem('sekamar:a11y')||'{}');if(a.textScale==='large'||a.textScale==='extra')d.dataset.textScale=a.textScale;if(a.highContrast)d.dataset.contrast='high';if(a.reduceMotion)d.dataset.reduceMotion='true';}catch(e){document.documentElement.dataset.theme='dark';}`;
+const bootScript = `try{var d=document.documentElement;var t=localStorage.getItem('sekamar:theme');d.dataset.theme=(t==='light'||t==='dark')?t:'dark';var l=localStorage.getItem('sekamar:lang');if(l==='en'||l==='id')d.lang=l;var a=JSON.parse(localStorage.getItem('sekamar:a11y')||'{}');if(a.textScale==='large'||a.textScale==='extra')d.dataset.textScale=a.textScale;if(a.highContrast)d.dataset.contrast='high';if(a.reduceMotion)d.dataset.reduceMotion='true';}catch(e){document.documentElement.dataset.theme='dark';}`;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (

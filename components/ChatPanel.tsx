@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
-  ArrowLeftRight,
   Check,
   CheckCircle2,
   CircleAlert,
@@ -33,6 +32,7 @@ import {
 } from "@/lib/a11y";
 import { buildLiveSitrep } from "@/lib/actions";
 import { formatRp } from "@/lib/format";
+import { tr, useLang } from "@/lib/i18n";
 import { compressReceiptImage, proofMeta } from "@/lib/image";
 import { memberNameColorClass } from "@/lib/memberColors";
 import { choreCostLabel, choreModeLabel, choreStatusLabel, getLocalDateStr, isIntervalTaskDue } from "@/lib/rotation";
@@ -71,10 +71,13 @@ function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
 
 const emptySub = () => () => {};
 
-const QUICK_REPLIES: { label: string; icon: React.ReactNode }[] = [
+const QUICK_REPLIES_ID: { label: string; icon: React.ReactNode }[] = [
   { label: "Giliran hari ini", icon: <ListChecks size={13} /> },
   { label: "Sejarah bulan ini", icon: <History size={13} /> },
-  { label: "Tukar jadwal", icon: <ArrowLeftRight size={13} /> },
+];
+const QUICK_REPLIES_EN: { label: string; icon: React.ReactNode }[] = [
+  { label: "Today's turns", icon: <ListChecks size={13} /> },
+  { label: "Monthly history", icon: <History size={13} /> },
 ];
 
 export default function ChatPanel({
@@ -82,6 +85,7 @@ export default function ChatPanel({
   activeMemberId,
   now,
   thinking,
+  readOnly = false,
   onSend,
   onOpenCalendar,
 }: {
@@ -89,6 +93,7 @@ export default function ChatPanel({
   activeMemberId: string | null;
   now: number;
   thinking: boolean;
+  readOnly?: boolean;
   onSend: (
     text: string,
     receipt: ProofMeta | null,
@@ -97,6 +102,8 @@ export default function ChatPanel({
   ) => Promise<boolean>;
   onOpenCalendar: () => void;
 }) {
+  const lang = useLang();
+  const quickReplies = lang === "en" ? QUICK_REPLIES_EN : QUICK_REPLIES_ID;
   const [text, setText] = useState("");
   const [receipt, setReceipt] = useState<ProofMeta | null>(null);
   const [proofImage, setProofImage] = useState<string | null>(null);
@@ -203,6 +210,7 @@ export default function ChatPanel({
   }
 
   async function submit(value: string) {
+    if (readOnly) return;
     const v = value.trim();
     if ((!v && !proofImage) || thinking || verifyingReceipt) return;
     if (listening) {
@@ -249,7 +257,7 @@ export default function ChatPanel({
 
   const nowDate = new Date(now);
   const todayStr = getLocalDateStr(nowDate);
-  const sitrep = buildLiveSitrep(state, activeMemberId, nowDate);
+  const sitrep = buildLiveSitrep(state, activeMemberId, nowDate, lang);
   const sitrepSpeaking = speakingId === "__sitrep__";
   const sitrepCopied = copiedId === "__sitrep__";
   const appOrigin = typeof window !== "undefined" ? window.location.origin : "";
@@ -309,12 +317,14 @@ export default function ChatPanel({
                               </p>
                             </div>
                           </div>
-                          <ChoreActionButtons
-                            chore={c}
-                            state={state}
-                            activeMemberId={activeMemberId}
-                            nowDate={nowDate}
-                          />
+                          {!readOnly && (
+                            <ChoreActionButtons
+                              chore={c}
+                              state={state}
+                              activeMemberId={activeMemberId}
+                              nowDate={nowDate}
+                            />
+                          )}
                         </li>
                       );
                     })}
@@ -322,28 +332,33 @@ export default function ChatPanel({
                 )}
 
                 <div className="mt-3.5 flex flex-wrap gap-2 border-t border-line pt-3">
-                  {QUICK_REPLIES.map((q) => (
-                    <button
-                      key={q.label}
-                      type="button"
-                      disabled={thinking}
-                      className="btn btn-secondary btn-sm h-8 rounded-full px-3 text-[12.5px]"
-                      onClick={() => void submit(q.label)}
-                    >
-                      {q.icon}
-                      {q.label}
-                    </button>
-                  ))}
+                  {!readOnly &&
+                    quickReplies.map((q) => (
+                      <button
+                        key={q.label}
+                        type="button"
+                        disabled={thinking}
+                        className="btn btn-secondary btn-sm h-8 rounded-full px-3 text-[12.5px]"
+                        onClick={() => void submit(q.label)}
+                      >
+                        {q.icon}
+                        {q.label}
+                      </button>
+                    ))}
                   {state.chores.length > 0 && (
                     <a
                       href={sitrepWaHref}
                       target="_blank"
                       rel="noopener noreferrer"
-                      title="Kirim ringkasan jadwal kamar hari ini ke grup WhatsApp"
+                      title={tr(
+                        lang,
+                        "Kirim ringkasan jadwal kamar hari ini ke grup WhatsApp",
+                        "Share today's room schedule summary to WhatsApp",
+                      )}
                       className="inline-flex h-8 items-center gap-1.5 rounded-full border border-emerald-600/30 bg-emerald-50 px-3 text-[12.5px] font-medium text-emerald-700 transition-colors hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-400 dark:hover:bg-emerald-500/20"
                     >
                       <MessageCircle size={13} />
-                      Ingatkan lewat WA
+                      {tr(lang, "Ingatkan lewat WA", "Remind via WA")}
                     </a>
                   )}
                 </div>
@@ -540,7 +555,7 @@ export default function ChatPanel({
               </div>
               <div className="card inline-flex items-center gap-2 rounded-2xl px-4 py-2.5 text-[13px] text-muted">
                 <Loader2 size={14} className="animate-spin text-accent" />
-                <span>Sekamar sedang mengetik...</span>
+                <span>{tr(lang, "Sekamar sedang mengetik...", "Sekamar is typing...")}</span>
               </div>
             </div>
           )}
@@ -627,8 +642,8 @@ export default function ChatPanel({
               type="button"
               className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors ${
                 proofImage ? "bg-accent-soft text-accent" : "text-muted hover:bg-surface2 hover:text-fg"
-              }`}
-              disabled={attaching || verifyingReceipt}
+              } disabled:opacity-40`}
+              disabled={readOnly || attaching || verifyingReceipt}
               onClick={() => fileRef.current?.click()}
               aria-label="Lampirkan foto bukti transaksi"
               title="Lampirkan foto bukti transaksi"
@@ -638,12 +653,25 @@ export default function ChatPanel({
 
             <input
               type="text"
-              className="min-w-0 flex-1 bg-transparent px-1 text-[14px] font-normal text-fg placeholder:text-subtle focus:outline-none"
-              placeholder="Catat belanja, tanya giliran, atau cek kalender..."
+              disabled={readOnly}
+              className="min-w-0 flex-1 bg-transparent px-1 text-[14px] font-normal text-fg placeholder:text-subtle focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+              placeholder={
+                readOnly
+                  ? tr(
+                      lang,
+                      "Mode demo hanya lihat — masuk akun untuk mulai chat",
+                      "Read-only demo — sign in to chat and log activity",
+                    )
+                  : tr(
+                      lang,
+                      "Catat belanja, tanya giliran, atau cek kalender...",
+                      "Log an expense, ask whose turn it is, or check the calendar...",
+                    )
+              }
               value={text}
               onChange={(e) => setText(e.target.value)}
               enterKeyHint="send"
-              aria-label="Tulis pesan untuk Asisten Sekamar"
+              aria-label={tr(lang, "Tulis pesan untuk Asisten Sekamar", "Write a message to Sekamar Assistant")}
             />
 
             <button
@@ -654,7 +682,7 @@ export default function ChatPanel({
                   : "text-muted hover:bg-surface2 hover:text-fg disabled:opacity-40"
               }`}
               onClick={toggleMic}
-              disabled={!sttSupported}
+              disabled={readOnly || !sttSupported}
               aria-label={
                 !sttSupported
                   ? "Input suara tidak didukung di browser ini"
@@ -676,9 +704,9 @@ export default function ChatPanel({
             <button
               type="submit"
               className="btn btn-primary h-9 shrink-0 rounded-full px-3.5 text-[13px] font-medium sm:px-4"
-              disabled={(!text.trim() && !proofImage) || thinking || verifyingReceipt}
+              disabled={readOnly || (!text.trim() && !proofImage) || thinking || verifyingReceipt}
             >
-              Kirim
+              {tr(lang, "Kirim", "Send")}
             </button>
           </form>
         </div>

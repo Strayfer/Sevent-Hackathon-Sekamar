@@ -175,6 +175,8 @@ export function normalizeRoomState(raw: unknown): AppState | null {
   const members = Array.isArray(parsed.members)
     ? parsed.members.map((m) => ({
         ...m,
+        userId: typeof m.userId === "string" && m.userId ? m.userId : undefined,
+        role: m.role === "admin" || m.role === "member" ? m.role : undefined,
         color: isValidMemberColor(m.color) ? m.color : undefined,
       }))
     : [];
@@ -215,6 +217,7 @@ export function normalizeRoomState(raw: unknown): AppState | null {
     adminMemberId: resolvedAdminId,
     room: {
       name: roomName,
+      description: typeof rawRoom?.description === "string" ? rawRoom.description : "",
       type: rawRoom?.type ?? "Kost",
       budget: typeof rawRoom?.budget === "number" ? rawRoom.budget : 100000,
       reminderTime: rawRoom?.reminderTime ?? "07:00",
@@ -271,20 +274,21 @@ function writeRoomToLocal(next: AppState | null): void {
 }
 
 function pushToSupabase(next: AppState): void {
-  if (!supabase || !next.roomCode) return;
+  // Never push isolated synthetic demo state to Supabase
+  if (!supabase || !next.roomCode || next.isDemo) return;
+  const sanitized: AppState = { ...next, roomPassword: "" };
   void supabase
     .from("rooms")
-    .upsert(
-      {
-        code: next.roomCode,
-        state: next,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: "code" },
-    )
+    .update({
+      name: sanitized.room.name || sanitized.roomCode,
+      description: sanitized.room.description ?? "",
+      state: sanitized,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("code", sanitized.roomCode)
     .then(({ error }) => {
       if (error) {
-        console.warn("[Sekamar sync] upsert error:", error.message);
+        console.warn("[Sekamar sync] update error:", error.message);
       }
     });
 }

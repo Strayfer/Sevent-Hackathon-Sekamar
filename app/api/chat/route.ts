@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { budgetSnapshot } from "@/lib/budget";
 import { formatRp } from "@/lib/format";
 import { callGroqJson } from "@/lib/groq-client";
+import { verifyBearerUser } from "@/lib/serverAuth";
 import {
   addLocalDays,
   choreStatusLabel,
@@ -266,11 +267,19 @@ function sanitizeAction(raw: unknown): ChatAction | null {
 }
 
 export async function POST(req: Request) {
+  if (process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
+    const authUser = await verifyBearerUser(req);
+    if (!authUser) {
+      return NextResponse.json({ error: "Autentikasi diperlukan." }, { status: 401 });
+    }
+  }
+
   let message = "";
   let activeMemberId = "";
   let roomState: RoomState | null = null;
   let hasProofImage = false;
   let ocrResult: VerifyReceiptResult | null = null;
+  let lang: "id" | "en" = "id";
 
   try {
     const body = (await req.json()) as {
@@ -279,12 +288,14 @@ export async function POST(req: Request) {
       roomState?: RoomState;
       hasProofImage?: boolean;
       ocrResult?: VerifyReceiptResult | null;
+      lang?: "id" | "en";
     };
     message = typeof body.message === "string" ? body.message.trim() : "";
     activeMemberId = typeof body.activeMemberId === "string" ? body.activeMemberId : "";
     roomState = body.roomState ?? null;
     hasProofImage = Boolean(body.hasProofImage);
     ocrResult = body.ocrResult ?? null;
+    lang = body.lang === "en" ? "en" : "id";
   } catch {
     return NextResponse.json({ error: "Payload tidak valid" }, { status: 400 });
   }
@@ -302,25 +313,31 @@ export async function POST(req: Request) {
     );
   }
 
-  const systemPrompt = `Kamu Sekamar, asisten koordinator kamar Indonesia yang ramah, ringkas (1-3 kalimat), dan profesional (tanpa gaul/robotik; hindari kata Piutang/Saldo/Impas/Terima/Riwayat).
+  const langRule =
+    lang === "en"
+      ? "BAHASA BALASAN: Balas SELURUH teks `reply` dalam bahasa Inggris (English) yang bersih, ramah, dan profesional, sambil tetap mempertahankan nominal `Rp ...` dan nama kamar/tugas/penghuni persis dari KONTEKS."
+      : "BAHASA BALASAN: Balas dalam bahasa Indonesia yang bersih, natural, dan cenderung profesional (tanpa gaul/robotik; hindari kata Piutang/Saldo/Impas/Terima/Riwayat).";
+
+  const systemPrompt = `Kamu Sekamar, asisten koordinator kamar yang ramah, ringkas (1-3 kalimat), dan profesional.
+${langRule}
 
 ATURAN KETAT:
 - HANYA gunakan fakta dari KONTEKS di bawah. Jangan mengarang nama, jadwal, atau nominal.
-- Jawab pertanyaan tanggal ("besok", "lusa", "minggu depan", tanggal X) dari daftar Jadwal 14 Hari.
+- Jawab pertanyaan tanggal ("besok", "lusa", "tomorrow", "minggu depan", tanggal X) dari daftar Jadwal 14 Hari.
 - Jika tanggal tidak ada di kalender (misal 31 Nov padahal Nov=30 hari), koreksi sopan dan sebutkan jadwal tanggal sekitar yang valid.
-- Jika aksi mutasi ambigu (misal "tukar jadwal" tanpa sebut tugas/orang), set action:null dan ajukan 1 pertanyaan singkat.
+- Jika pengguna meminta menukar jadwal lewat chat, set action:null dan arahkan untuk menukar jadwal lewat modal Giliran Hari Ini / Today's Turns agar tidak salah tukar.
 - Jika di luar topik kamar/acak, jawab singkat sopan lalu arahkan kembali ke tugas/jadwal/budget kamar.
-- Gunakan **tebal** pada kata kunci penting (**giliranmu**, **hari ini**, **besok**, **sisa X hari**, nama tugas, **Rp ...**).
+- Gunakan **tebal** pada kata kunci penting (**giliranmu**/**your turn**, **hari ini**/**today**, **besok**/**tomorrow**, nama tugas, **Rp ...**).
 
 AKSI:
 - Mode shift berputar otomatis; JANGAN pakai COMPLETE_TASK untuk shift.
 - Jika BuktiWajib=YA dan cost>0 tanpa foto valid (termasuk Admin), set action:null dan minta unggah struk/QRIS.
 - Jika foto valid cocok dengan tugas berbayar aktif, pakai COMPLETE_TASK dengan taskId & amount OCR.
-- Non-Admin tidak boleh menyelesaikan/menukar tugas orang lain (set action:null).
+- Non-Admin tidak boleh menyelesaikan tugas orang lain (set action:null).
 - Boleh pakai OPEN_MODAL ("giliran"|"sejarah"|"kalender"|"patungan"|"catat"|"pengaturan") jika relevan.
 
 Balas HANYA 1 JSON valid:
-{"reply":"balasan","action":null|{"type":"COMPLETE_TASK"|"LOG_EXPENSE"|"SWAP_TURN"|"TOGGLE_AWAY"|"OPEN_MODAL","taskId?":"id","title?":"judul","amount?":20000,"category?":"Air"|"Listrik"|"Pangan"|"Kebersihan"|"Lainnya","targetMemberId?":"id","isAway?":true,"modal?":"giliran"}}`;
+{"reply":"balasan","action":null|{"type":"COMPLETE_TASK"|"LOG_EXPENSE"|"TOGGLE_AWAY"|"OPEN_MODAL","taskId?":"id","title?":"judul","amount?":20000,"category?":"Air"|"Listrik"|"Pangan"|"Kebersihan"|"Lainnya","targetMemberId?":"id","isAway?":true,"modal?":"giliran"}}`;
 
   // Pass only the last 4 short user/assistant turns (truncated to 200 chars each, no bulky metadata)
   const rawHistory = (roomState.chatMessages ?? []).filter(

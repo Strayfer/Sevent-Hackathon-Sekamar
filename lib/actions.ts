@@ -44,15 +44,21 @@ function nameOf(s: AppState, id: string | null | undefined): string {
   return s.members.find((m) => m.id === id)?.name ?? "Penghuni";
 }
 
-function joinList(items: string[]): string {
+function joinList(items: string[], lang: "id" | "en" = "id"): string {
+  const conj = lang === "en" ? "and" : "dan";
   if (items.length === 0) return "";
   if (items.length === 1) return items[0];
-  if (items.length === 2) return `${items[0]} dan ${items[1]}`;
-  return `${items.slice(0, -1).join(", ")}, dan ${items[items.length - 1]}`;
+  if (items.length === 2) return `${items[0]} ${conj} ${items[1]}`;
+  return `${items.slice(0, -1).join(", ")}, ${conj} ${items[items.length - 1]}`;
 }
 
-function timeGreeting(now: Date): string {
+function timeGreeting(now: Date, lang: "id" | "en" = "id"): string {
   const h = now.getHours();
+  if (lang === "en") {
+    if (h >= 4 && h < 12) return "Good morning";
+    if (h >= 12 && h < 17) return "Good afternoon";
+    return "Good evening";
+  }
   if (h >= 4 && h < 11) return "Selamat pagi";
   if (h >= 11 && h < 15) return "Selamat siang";
   if (h >= 15 && h < 18) return "Selamat sore";
@@ -71,12 +77,16 @@ export function buildLiveSitrep(
   s: AppState,
   activeMemberId: string | null,
   now: Date = new Date(),
+  lang: "id" | "en" = "id",
 ): SitrepData {
-  const greet = timeGreeting(now);
+  const greet = timeGreeting(now, lang);
   const me = s.members.find((m) => m.id === activeMemberId) ?? s.members[0] ?? null;
   if (!me) {
     return {
-      greetingText: `${greet}. Tambahkan penghuni di **Pengaturan Kamar** terlebih dahulu agar pembagian giliran dapat dimulai.`,
+      greetingText:
+        lang === "en"
+          ? `${greet}. Add roommates in **Room Settings** first so turns can be assigned.`
+          : `${greet}. Tambahkan penghuni di **Pengaturan Kamar** terlebih dahulu agar pembagian giliran dapat dimulai.`,
       myTasks: [],
     };
   }
@@ -86,6 +96,15 @@ export function buildLiveSitrep(
 
   // Brand-new room with zero tasks configured yet
   if (s.chores.length === 0) {
+    if (lang === "en") {
+      const adminHint = isAdmin
+        ? " You can add tasks and rotation orders in **Room Settings**."
+        : " The Room Admin can configure tasks in **Room Settings**.";
+      return {
+        greetingText: `${greet}, **${me.name}**. This room has **no tasks configured yet**.${adminHint}`,
+        myTasks: [],
+      };
+    }
     const adminHint = isAdmin
       ? " Kamu dapat menambahkan daftar tugas dan urutan giliran di **Pengaturan Kamar**."
       : " Admin Kamar dapat menambahkan daftar tugas di **Pengaturan Kamar**.";
@@ -120,6 +139,16 @@ export function buildLiveSitrep(
     const shiftParts = myShifts.map((c) => {
       const info = getShiftInfo(c, s.members, now);
       const nextName = info.nextOwnerId ? nameOf(s, info.nextOwnerId) : "";
+      if (lang === "en") {
+        if (info.daysRemaining === 1) {
+          return nextName
+            ? `**${c.name}** (**last day**, next up **${nextName}**)`
+            : `**${c.name}** (**last day**)`;
+        }
+        return nextName
+          ? `**${c.name}** (**${info.daysRemaining} days left**, next up **${nextName}**)`
+          : `**${c.name}** (**${info.daysRemaining} days left**)`;
+      }
       if (info.daysRemaining === 1) {
         return nextName
           ? `**${c.name}** (**hari terakhir**, lanjut ke **${nextName}**)`
@@ -129,18 +158,33 @@ export function buildLiveSitrep(
         ? `**${c.name}** (**sisa ${info.daysRemaining} hari**, lanjut ke **${nextName}**)`
         : `**${c.name}** (**sisa ${info.daysRemaining} hari**)`;
     });
-    sentences.push(`Hari ini giliranmu untuk ${joinList(shiftParts)}.`);
+    sentences.push(
+      lang === "en"
+        ? `It is your turn today for ${joinList(shiftParts, "en")}.`
+        : `Hari ini giliranmu untuk ${joinList(shiftParts, "id")}.`,
+    );
   }
 
   if (myDueIntervals.length > 0) {
     const dueParts = myDueIntervals.map((c) => {
       const info = getIntervalInfo(c, now);
       const overdueDays = c.lastDoneAt ? Math.max(0, info.daysSince - info.safeIntervalDays) : 0;
-      const statusBadge = overdueDays > 0 ? `**terlambat ${overdueDays} hari**` : "**hari ini**";
+      const statusBadge =
+        lang === "en"
+          ? overdueDays > 0
+            ? `**${overdueDays}d overdue**`
+            : "**today**"
+          : overdueDays > 0
+            ? `**terlambat ${overdueDays} hari**`
+            : "**hari ini**";
       const costStr = (c.cost ?? 0) > 0 ? `, **${choreCostLabel(c)}**` : "";
       return `**${c.name}** (${statusBadge}${costStr})`;
     });
-    sentences.push(`Tugas rutin yang perlu diselesaikan: ${joinList(dueParts)}.`);
+    sentences.push(
+      lang === "en"
+        ? `Routine tasks due: ${joinList(dueParts, "en")}.`
+        : `Tugas rutin yang perlu diselesaikan: ${joinList(dueParts, "id")}.`,
+    );
   }
 
   if (myEvents.length > 0) {
@@ -148,27 +192,45 @@ export function buildLiveSitrep(
       const costStr = (c.cost ?? 0) > 0 ? ` (**${choreCostLabel(c)}**)` : "";
       return `**${c.name}**${costStr}`;
     });
-    sentences.push(`Giliran beli aktif di kamu: ${joinList(eventParts)}.`);
+    sentences.push(
+      lang === "en"
+        ? `Active purchase turn on you: ${joinList(eventParts, "en")}.`
+        : `Giliran beli aktif di kamu: ${joinList(eventParts, "id")}.`,
+    );
   }
 
   if (myTasks.length === 0) {
-    sentences.push("Hari ini kamu **tidak memiliki tugas** yang perlu ditangani.");
+    sentences.push(
+      lang === "en"
+        ? "You have **no tasks due** today."
+        : "Hari ini kamu **tidak memiliki tugas** yang perlu ditangani.",
+    );
     if (myUpcomingIntervals.length > 0) {
       const nextList = myUpcomingIntervals.map((c) => {
         const info = getIntervalInfo(c, now);
-        return `**${c.name}** dijadwalkan **${info.daysUntilDue} hari lagi**`;
+        return lang === "en"
+          ? `**${c.name}** is scheduled in **${info.daysUntilDue} days**`
+          : `**${c.name}** dijadwalkan **${info.daysUntilDue} hari lagi**`;
       });
-      sentences.push(`${joinList(nextList)}.`);
+      sentences.push(`${joinList(nextList, lang)}.`);
     }
     if (s.room.budgetEnabled) {
       const b = budgetSnapshot(s.expenses, s.room.budget, now.getTime());
       if (s.room.budget > 0) {
         const rem = s.room.budget - b.total;
-        sentences.push(
-          rem >= 0
-            ? `Budget kamar bulan ini tersisa **${formatRp(rem)}**.`
-            : `Pengeluaran bulan ini melewati budget sebesar **${formatRp(Math.abs(rem))}**.`,
-        );
+        if (lang === "en") {
+          sentences.push(
+            rem >= 0
+              ? `Monthly room budget remaining: **${formatRp(rem)}**.`
+              : `Monthly spending exceeded the budget by **${formatRp(Math.abs(rem))}**.`,
+          );
+        } else {
+          sentences.push(
+            rem >= 0
+              ? `Budget kamar bulan ini tersisa **${formatRp(rem)}**.`
+              : `Pengeluaran bulan ini melewati budget sebesar **${formatRp(Math.abs(rem))}**.`,
+          );
+        }
       }
     }
   }

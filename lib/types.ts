@@ -14,10 +14,40 @@ export interface Qris {
 
 export interface Member {
   id: string;
+  userId?: string;
+  role?: "admin" | "member";
   name: string;
   away: boolean;
   qris: Qris | null;
   color?: MemberColor;
+}
+
+export interface UserProfile {
+  id: string;
+  email: string;
+  displayName: string;
+}
+
+export interface RoomMembershipSummary {
+  roomCode: string;
+  roomName: string;
+  description: string;
+  role: "admin" | "member";
+  memberId: string;
+  memberCount: number;
+  updatedAt: string;
+}
+
+export interface RoomInviteRecord {
+  id: string;
+  roomCode: string;
+  label: string;
+  createdAt: string;
+  expiresAt: string;
+  maxUses: number;
+  usedCount: number;
+  revokedAt: string | null;
+  claimMemberId: string | null;
 }
 
 export interface PeriodOverride {
@@ -138,6 +168,7 @@ export interface ChatAction {
 
 export interface RoomSettings {
   name: string;
+  description?: string;
   type: RoomType;
   budget: number;
   reminderTime: string;

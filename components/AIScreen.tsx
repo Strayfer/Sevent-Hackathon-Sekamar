@@ -5,20 +5,22 @@ import {
   Accessibility,
   ArrowLeft,
   CalendarDays,
-  Check,
   ChevronRight,
   ChevronsUpDown,
   Eraser,
+  Globe,
   History,
+  Home,
   ListChecks,
   LogOut,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
+  Pencil,
   Plus,
   ReceiptText,
-  RotateCcw,
   Settings,
+  ShieldCheck,
   SlidersHorizontal,
   Sun,
   Volume2,
@@ -40,12 +42,13 @@ import {
   updateA11y,
   type TextScale,
 } from "@/lib/a11y";
-import { doneChore, logEntry, pushMsg, resetChatMessages, setAway, swapChore } from "@/lib/actions";
+import { doneChore, logEntry, pushMsg, resetChatMessages, setAway } from "@/lib/actions";
 import { buildBudgetInsight } from "@/lib/analytics";
 import { guessCategory } from "@/lib/assistant";
+import { getCurrentAccessToken } from "@/lib/auth";
 import { budgetSnapshot } from "@/lib/budget";
-import { createDemoState } from "@/lib/demo";
 import { formatRp } from "@/lib/format";
+import { setLang, tr, useLang } from "@/lib/i18n";
 import { memberNameColorClass } from "@/lib/memberColors";
 import { activePatunganBills, unpaidShareCount } from "@/lib/patungan";
 import {
@@ -60,13 +63,19 @@ import {
   getSnapshot,
   getSyncStatusServerSnapshot,
   getSyncStatusSnapshot,
-  setActiveMemberId,
-  setState,
   subscribeSyncStatus,
   toggleTheme,
   updateState,
 } from "@/lib/storage";
-import type { AppState, ChatAction, Chore, ProofMeta, VerifyReceiptResult } from "@/lib/types";
+import type {
+  AppState,
+  ChatAction,
+  Chore,
+  ProofMeta,
+  RoomMembershipSummary,
+  UserProfile,
+  VerifyReceiptResult,
+} from "@/lib/types";
 
 const SCALES: { value: TextScale; label: string; pct: string }[] = [
   { value: "normal", label: "Normal", pct: "100%" },
@@ -142,22 +151,21 @@ function findMatchingPaidTask(
   return bestScore >= 5 ? best : null;
 }
 
-/** Dedicated "Pengaturan & Opsi" button + upward popover */
+/** Dedicated "Pengaturan & Opsi" button + upward popover (hides admin-only actions from regular members) */
 function SettingsMenu({
   isAdmin,
+  isReadOnlyDemo,
   onOpenSettings,
   onClearChat,
-  onResetDemo,
-  onLeaveRoom,
   onCloseDrawer,
 }: {
   isAdmin: boolean;
+  isReadOnlyDemo: boolean;
   onOpenSettings: () => void;
   onClearChat: () => void;
-  onResetDemo: () => void;
-  onLeaveRoom: () => void;
   onCloseDrawer: () => void;
 }) {
+  const lang = useLang();
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<"main" | "a11y">("main");
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -210,7 +218,7 @@ function SettingsMenu({
                 className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13px] font-medium text-fg transition-colors hover:bg-surface2"
               >
                 <SlidersHorizontal size={15} className="text-muted" />
-                Pengaturan Kamar
+                {tr(lang, "Pengaturan Kamar", "Room Settings")}
               </button>
 
               <button
@@ -220,13 +228,46 @@ function SettingsMenu({
               >
                 <span className="flex items-center gap-2.5">
                   <Accessibility size={15} className="text-muted" />
-                  Aksesibilitas
+                  {tr(lang, "Aksesibilitas", "Accessibility")}
                 </span>
                 <span className="flex items-center gap-1.5">
                   {hasA11yActive && <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true" />}
                   <ChevronRight size={13} className="text-subtle" />
                 </span>
               </button>
+
+              <div className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-[13px] text-prose">
+                <span className="flex items-center gap-2.5">
+                  <Globe size={15} className="text-muted" />
+                  {tr(lang, "Bahasa", "Language")}
+                </span>
+                <div
+                  className="inline-flex rounded-full border border-line bg-surface2 p-0.5 text-[11px] font-semibold"
+                  role="group"
+                  aria-label={tr(lang, "Pilih bahasa", "Select language")}
+                >
+                  <button
+                    type="button"
+                    aria-pressed={lang === "id"}
+                    onClick={() => setLang("id")}
+                    className={`rounded-full px-2 py-0.5 transition-colors ${
+                      lang === "id" ? "bg-cta text-cta-fg" : "text-muted hover:text-fg"
+                    }`}
+                  >
+                    ID
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={lang === "en"}
+                    onClick={() => setLang("en")}
+                    className={`rounded-full px-2 py-0.5 transition-colors ${
+                      lang === "en" ? "bg-cta text-cta-fg" : "text-muted hover:text-fg"
+                    }`}
+                  >
+                    EN
+                  </button>
+                </div>
+              </div>
 
               <button
                 type="button"
@@ -235,70 +276,26 @@ function SettingsMenu({
               >
                 <Sun size={15} className="hidden text-muted dark:block" />
                 <Moon size={15} className="text-muted dark:hidden" />
-                <span className="hidden dark:inline">Mode Terang</span>
-                <span className="dark:hidden">Mode Gelap</span>
+                <span className="hidden dark:inline">{tr(lang, "Mode Terang", "Light Mode")}</span>
+                <span className="dark:hidden">{tr(lang, "Mode Gelap", "Dark Mode")}</span>
               </button>
 
-              <button
-                type="button"
-                disabled={!isAdmin}
-                onClick={() => {
-                  if (!isAdmin) return;
-                  setOpen(false);
-                  onClearChat();
-                }}
-                className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-[13px] transition-colors ${
-                  isAdmin ? "text-prose hover:bg-surface2" : "cursor-not-allowed text-subtle/60"
-                }`}
-              >
-                <span className="flex items-center gap-2.5">
-                  <Eraser size={15} className={isAdmin ? "text-muted" : "text-subtle/60"} />
-                  Bersihkan Chat
-                </span>
-                {!isAdmin && (
-                  <span className="rounded-full bg-surface2 px-2 py-0.5 text-[10px] font-medium text-subtle">
-                    Khusus Admin
-                  </span>
-                )}
-              </button>
-
-              <div className="my-1 border-t border-line" />
-
-              <button
-                type="button"
-                disabled={!isAdmin}
-                onClick={() => {
-                  if (!isAdmin) return;
-                  setOpen(false);
-                  onResetDemo();
-                }}
-                className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-[13px] transition-colors ${
-                  isAdmin ? "text-subtle hover:bg-surface2 hover:text-fg" : "cursor-not-allowed text-subtle/60"
-                }`}
-              >
-                <span className="flex items-center gap-2.5">
-                  <RotateCcw size={14} />
-                  Reset Demo
-                </span>
-                {!isAdmin && (
-                  <span className="rounded-full bg-surface2 px-2 py-0.5 text-[10px] font-medium text-subtle">
-                    Khusus Admin
-                  </span>
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setOpen(false);
-                  onCloseDrawer();
-                  onLeaveRoom();
-                }}
-                className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13px] text-bad transition-colors hover:bg-bad-soft"
-              >
-                <LogOut size={14} />
-                Keluar Kamar
-              </button>
+              {isAdmin && !isReadOnlyDemo && (
+                <>
+                  <div className="my-1 border-t border-line" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpen(false);
+                      onClearChat();
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13px] text-prose transition-colors hover:bg-surface2"
+                  >
+                    <Eraser size={15} className="text-muted" />
+                    {tr(lang, "Bersihkan Chat", "Clear Chat")}
+                  </button>
+                </>
+              )}
             </div>
           ) : (
             <div className="flex flex-col gap-3 p-2">
@@ -415,7 +412,7 @@ function SettingsMenu({
       >
         <span className="flex items-center gap-2.5">
           <Settings size={15} className="text-muted" />
-          Pengaturan &amp; Opsi
+          {tr(lang, "Pengaturan & Opsi", "Settings & Options")}
         </span>
         <span className="flex items-center gap-1.5">
           {hasA11yActive && <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true" />}
@@ -426,28 +423,53 @@ function SettingsMenu({
   );
 }
 
-/** Roommate persona switcher anchored in the bottom-left sidebar footer */
-function RoommateSwitcher({
+/** Authenticated user profile & room switcher menu (NEVER allows switching user identity) */
+function UserAccountMenu({
   state,
+  userProfile,
   activeMemberId,
-  onSelect,
+  memberRole,
+  myRooms,
+  isReadOnlyDemo,
+  onSwitchRoom,
+  onOpenRoomHub,
+  onUpdateProfileName,
+  onSignOut,
   onCloseDrawer,
 }: {
   state: AppState;
+  userProfile: UserProfile;
   activeMemberId: string | null;
-  onSelect: (id: string) => void;
+  memberRole: "admin" | "member";
+  myRooms: RoomMembershipSummary[];
+  isReadOnlyDemo: boolean;
+  onSwitchRoom: (roomCode: string) => void;
+  onOpenRoomHub: () => void;
+  onUpdateProfileName: (name: string) => Promise<{ ok: boolean; error?: string }>;
+  onSignOut: () => void;
   onCloseDrawer?: () => void;
 }) {
+  const lang = useLang();
   const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [nameDraft, setNameDraft] = useState(userProfile.displayName);
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState("");
   const wrapRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!open) return;
     function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") {
+        setOpen(false);
+        setEditing(false);
+      }
     }
     function onDown(e: MouseEvent) {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setOpen(false);
+        setEditing(false);
+      }
     }
     window.addEventListener("keydown", onKey);
     window.addEventListener("mousedown", onDown);
@@ -461,8 +483,25 @@ function RoommateSwitcher({
     0,
     state.members.findIndex((m) => m.id === activeMemberId),
   );
-  const active = state.members[activeIdx] ?? null;
-  const activeIsAdmin = !!active && active.id === state.adminMemberId;
+  const isAdmin = !isReadOnlyDemo && memberRole === "admin";
+  const otherRooms = myRooms.filter((r) => r.roomCode !== state.roomCode);
+
+  async function saveName(e: React.FormEvent) {
+    e.preventDefault();
+    if (saving) return;
+    setSaving(true);
+    setErr("");
+    try {
+      const res = await onUpdateProfileName(nameDraft);
+      if (!res.ok) {
+        setErr(res.error ?? tr(lang, "Gagal menyimpan nama.", "Could not save name."));
+        return;
+      }
+      setEditing(false);
+    } finally {
+      setSaving(false);
+    }
+  }
 
   return (
     <div ref={wrapRef} className="relative">
@@ -470,49 +509,118 @@ function RoommateSwitcher({
         <div
           role="dialog"
           aria-modal="false"
-          aria-label="Pilih Penghuni Aktif"
-          className="card animate-rise absolute bottom-full left-0 right-0 z-50 mb-2 overflow-hidden p-1.5"
+          aria-label={tr(lang, "Akun dan Kamar", "Account and Rooms")}
+          className="card animate-rise absolute bottom-full left-0 right-0 z-50 mb-2 overflow-hidden p-2"
         >
-          <p className="px-2 pb-1 pt-1 text-[11px] font-medium text-subtle">Pilih Penghuni (Perangkat ini)</p>
-          {state.members.length === 0 ? (
-            <p className="px-2 py-2 text-xs text-subtle">Belum ada penghuni.</p>
-          ) : (
-            <ul className="flex max-h-48 flex-col gap-0.5 overflow-y-auto">
-              {state.members.map((m, i) => {
-                const selected = m.id === activeMemberId;
-                const memberIsAdmin = m.id === state.adminMemberId;
-                return (
-                  <li key={m.id}>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onSelect(m.id);
-                        setOpen(false);
-                        onCloseDrawer?.();
-                      }}
-                      className={`flex w-full items-center gap-2 rounded-xl px-2 py-2 text-left text-[13px] transition-colors ${
-                        selected ? "bg-surface2 font-medium text-fg" : "text-prose hover:bg-surface2"
-                      }`}
-                    >
-                      <Avatar name={m.name} index={i} size={22} />
-                      <span className={`min-w-0 flex-1 truncate ${memberNameColorClass(state.members, m.id, "")}`}>
-                        {m.name}
-                      </span>
-                      {memberIsAdmin ? (
-                        <span className="shrink-0 rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent">
-                          Admin
-                        </span>
-                      ) : (
-                        <span className="shrink-0 text-[10.5px] text-subtle">Penghuni</span>
-                      )}
-                      {m.away && <span className="text-[10.5px] text-subtle">· Pergi</span>}
-                      {selected && <Check size={14} className="shrink-0 text-accent" />}
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
+          {/* Signed-in User Header */}
+          <div className="border-b border-line px-1.5 pb-2.5">
+            {editing && !isReadOnlyDemo ? (
+              <form className="flex flex-col gap-1.5" onSubmit={(e) => void saveName(e)}>
+                <input
+                  className="input h-8 py-1 text-xs"
+                  value={nameDraft}
+                  onChange={(e) => setNameDraft(e.target.value)}
+                  aria-label={tr(lang, "Nama profil", "Profile display name")}
+                />
+                {err && <p className="text-[11px] text-bad">{err}</p>}
+                <div className="flex items-center justify-end gap-1">
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm h-7 px-2 text-[11px]"
+                    onClick={() => setEditing(false)}
+                  >
+                    {tr(lang, "Batal", "Cancel")}
+                  </button>
+                  <button type="submit" className="btn btn-primary btn-sm h-7 px-2.5 text-[11px]" disabled={saving}>
+                    {tr(lang, "Simpan", "Save")}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="truncate text-[13px] font-semibold text-fg">{userProfile.displayName}</p>
+                  <p className="truncate text-[11px] text-subtle">{userProfile.email}</p>
+                </div>
+                {!isReadOnlyDemo && (
+                  <button
+                    type="button"
+                    className="rounded-full p-1 text-subtle hover:bg-surface2 hover:text-fg"
+                    onClick={() => {
+                      setNameDraft(userProfile.displayName);
+                      setErr("");
+                      setEditing(true);
+                    }}
+                    title={tr(lang, "Ubah nama profil", "Edit display name")}
+                    aria-label={tr(lang, "Ubah nama profil", "Edit display name")}
+                  >
+                    <Pencil size={12} />
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Separate Room Switcher (never changes user identity) */}
+          {!isReadOnlyDemo && (
+            <div className="border-b border-line py-1.5">
+              {otherRooms.length > 0 && (
+                <div className="mb-1">
+                  <p className="px-1.5 pb-1 text-[10.5px] font-medium text-subtle">
+                    {tr(lang, "Ganti Kamar", "Switch Room")}
+                  </p>
+                  <ul className="flex max-h-32 flex-col gap-0.5 overflow-y-auto">
+                    {otherRooms.map((r) => (
+                      <li key={r.roomCode}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSwitchRoom(r.roomCode);
+                            setOpen(false);
+                            onCloseDrawer?.();
+                          }}
+                          className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-prose transition-colors hover:bg-surface2"
+                        >
+                          <span className="truncate font-medium">{r.roomName}</span>
+                          <span className="shrink-0 text-[10px] text-subtle">
+                            {r.role === "admin" ? "Admin" : tr(lang, "Penghuni", "Member")}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  onCloseDrawer?.();
+                  onOpenRoomHub();
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs font-medium text-prose transition-colors hover:bg-surface2"
+              >
+                <Home size={13} className="text-muted" />
+                {tr(lang, "Daftar / Gabung Kamar", "All Rooms / Join Room")}
+              </button>
+            </div>
           )}
+
+          {/* Sign Out */}
+          <div className="pt-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                onCloseDrawer?.();
+                onSignOut();
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs font-medium text-bad transition-colors hover:bg-bad-soft"
+            >
+              <LogOut size={13} />
+              {isReadOnlyDemo ? tr(lang, "Keluar Demo / Masuk", "Exit Demo / Sign In") : tr(lang, "Keluar Akun", "Sign Out")}
+            </button>
+          </div>
         </div>
       )}
 
@@ -523,21 +631,23 @@ function RoommateSwitcher({
         aria-haspopup="dialog"
         className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-surface2"
       >
-        <Avatar name={active?.name ?? "?"} index={activeIdx} size={24} />
+        <Avatar name={userProfile.displayName} index={activeIdx} size={24} />
         <span className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-[13px] text-prose">
-          <strong className={`truncate font-medium ${memberNameColorClass(state.members, active?.id, "text-fg")}`}>
-            {active?.name ?? "Belum ada"}
+          <strong className={`truncate font-medium ${memberNameColorClass(state.members, activeMemberId, "text-fg")}`}>
+            {userProfile.displayName}
           </strong>
-          {active &&
-            (activeIsAdmin ? (
-              <span className="shrink-0 rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent">
-                Admin
-              </span>
-            ) : (
-              <span className="shrink-0 rounded-full bg-surface2 px-1.5 py-0.5 text-[10px] text-muted">
-                Penghuni
-              </span>
-            ))}
+          {isReadOnlyDemo ? (
+            <span className="shrink-0 rounded-full bg-surface2 px-1.5 py-0.5 text-[10px] text-muted">Demo</span>
+          ) : isAdmin ? (
+            <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent">
+              <ShieldCheck size={9} />
+              Admin
+            </span>
+          ) : (
+            <span className="shrink-0 rounded-full bg-surface2 px-1.5 py-0.5 text-[10px] text-muted">
+              {tr(lang, "Penghuni", "Member")}
+            </span>
+          )}
         </span>
         <ChevronsUpDown size={14} className="shrink-0 text-subtle" />
       </button>
@@ -548,16 +658,29 @@ function RoommateSwitcher({
 export default function AIScreen({
   state,
   activeMemberId,
-  onSwitchMember,
+  memberRole,
+  userProfile,
+  myRooms,
+  isReadOnlyDemo = false,
+  onSwitchRoom,
+  onOpenRoomHub,
+  onUpdateProfileName,
   onOpenSettings,
-  onLeaveRoom,
+  onSignOut,
 }: {
   state: AppState;
   activeMemberId: string | null;
-  onSwitchMember: (id: string) => void;
+  memberRole: "admin" | "member";
+  userProfile: UserProfile;
+  myRooms: RoomMembershipSummary[];
+  isReadOnlyDemo?: boolean;
+  onSwitchRoom: (roomCode: string) => void;
+  onOpenRoomHub: () => void;
+  onUpdateProfileName: (name: string) => Promise<{ ok: boolean; error?: string }>;
   onOpenSettings: () => void;
-  onLeaveRoom: () => void;
+  onSignOut: () => void;
 }) {
+  const lang = useLang();
   const [now] = useState(() => Date.now());
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -579,7 +702,8 @@ export default function AIScreen({
     return () => window.removeEventListener("keydown", onKey);
   }, [mobileOpen]);
 
-  const isAdmin = !!activeMemberId && activeMemberId === state.adminMemberId;
+  // Trusted role comes strictly from public.room_members (never client-impersonatable)
+  const isAdmin = !isReadOnlyDemo && memberRole === "admin";
 
   /**
    * Async Groq Conversational AI pipeline with strict client-side guardrails + seamless fallback to local assistant.
@@ -590,6 +714,7 @@ export default function AIScreen({
     proofImage: string | null,
     ocrResult: VerifyReceiptResult | null,
   ): Promise<boolean> {
+    if (isReadOnlyDemo) return false;
     const cur = getSnapshot();
     if (!cur) return false;
     const me = cur.members.find((m) => m.id === activeMemberId) ?? cur.members[0] ?? null;
@@ -706,15 +831,19 @@ export default function AIScreen({
     let usedReceipt = false;
 
     try {
+      const accessToken = await getCurrentAccessToken();
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
       const res = await fetch("/api/chat", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({
           message: trimmedText,
           activeMemberId: me.id,
           roomState: latestAfterUser,
           hasProofImage: !!proofImage,
           ocrResult,
+          lang,
         }),
       });
 
@@ -792,24 +921,19 @@ export default function AIScreen({
       }
 
       if (action.type === "SWAP_TURN") {
-        const task = latestAfterUser.chores.find((c) => c.id === action.taskId);
-        if (!task) {
-          updateState((s) => pushMsg(s, "assistant", data.reply!));
-          return false;
-        }
-        const effId = getEffectiveAssignee(task, latestAfterUser.members, nowDate);
-        if (!userIsAdmin && effId !== me.id) {
-          updateState((s) =>
-            pushMsg(
-              s,
-              "assistant",
-              `Tugas **${task.name}** saat ini bukan di giliranmu. Hanya pemilik giliran atau Admin Kamar yang dapat menukarnya.`,
+        // Prevent accidental turn swaps from chat; guide user to Giliran Hari Ini modal
+        updateState((s) =>
+          pushMsg(
+            s,
+            "assistant",
+            tr(
+              lang,
+              "Untuk menukar giliran tugas dengan aman, buka **Giliran Hari Ini** lalu gunakan menu **Tukar** pada tugas yang dimaksud.",
+              "To swap a task turn safely, open **Today's Turns** and use the **Tukar** menu on that task.",
             ),
-          );
-          return false;
-        }
-        const targetMember = latestAfterUser.members.find((m) => m.id === action.targetMemberId && !m.away);
-        updateState((s) => swapChore(s, task.id, me.id, targetMember?.id, nowDate, data.reply));
+            { card: { type: "chores" } },
+          ),
+        );
         return false;
       }
 
@@ -960,24 +1084,9 @@ export default function AIScreen({
   }
 
   function handleClearChat() {
-    if (!isAdmin) return;
+    if (!isAdmin || isReadOnlyDemo) return;
     updateState((s) => resetChatMessages(s));
     setMobileOpen(false);
-  }
-
-  function handleResetDemo() {
-    if (!isAdmin) return;
-    if (window.confirm("Kembalikan data ke Kos Melati 2B (demo)? Data kamar saat ini akan diganti.")) {
-      const fresh = createDemoState();
-      const bumped: AppState = {
-        ...fresh,
-        roomCode: state.roomCode || fresh.roomCode,
-        stateVersion: (state.stateVersion || 1) + 1,
-      };
-      setState(bumped, { pushRemote: true });
-      setActiveMemberId("m-kelana");
-      setMobileOpen(false);
-    }
   }
 
   const nowDate = new Date(now);
@@ -1054,10 +1163,10 @@ export default function AIScreen({
         : "bg-subtle";
   const syncText =
     syncStatus === "synced"
-      ? "Tersinkron"
+      ? tr(lang, "Tersinkron", "Synced")
       : syncStatus === "connecting"
-        ? "Menyambung..."
-        : "Mode lokal";
+        ? tr(lang, "Menyambung...", "Connecting...")
+        : tr(lang, "Mode lokal", "Local mode");
 
   const sidebarContent = (isMobile: boolean) => (
     <div className="sidebar-surface flex h-full flex-col">
@@ -1091,20 +1200,21 @@ export default function AIScreen({
         <button
           type="button"
           className="btn btn-primary h-9 w-full justify-center rounded-xl text-[13px] font-medium"
-          disabled={state.members.length === 0}
+          disabled={state.members.length === 0 || isReadOnlyDemo}
           onClick={() => {
+            if (isReadOnlyDemo) return;
             setMobileOpen(false);
             setModal("manual");
           }}
         >
           <Plus size={15} />
-          Catat Aktivitas
+          {tr(lang, "Catat Aktivitas", "Log Activity")}
         </button>
       </div>
 
       {/* Middle: Clean Status Kamar rows */}
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-1">
-        <p className="mb-2 px-2 text-[11.5px] font-medium text-subtle">Status Kamar</p>
+        <p className="mb-2 px-2 text-[11.5px] font-medium text-subtle">{tr(lang, "Status Kamar", "Room Status")}</p>
         <div className="flex flex-col gap-1.5">
           <button
             type="button"
@@ -1118,7 +1228,7 @@ export default function AIScreen({
               <ListChecks size={14} />
             </IconBadge>
             <div className="min-w-0 flex-1">
-              <p className="text-[12px] font-medium text-muted">Giliran</p>
+              <p className="text-[12px] font-medium text-muted">{tr(lang, "Giliran", "Turns")}</p>
               <p className="truncate text-[13px] font-medium text-fg">{giliranSummary}</p>
             </div>
           </button>
@@ -1135,7 +1245,7 @@ export default function AIScreen({
               <History size={14} />
             </IconBadge>
             <div className="min-w-0 flex-1">
-              <p className="text-[12px] font-medium text-muted">Sejarah</p>
+              <p className="text-[12px] font-medium text-muted">{tr(lang, "Sejarah", "History")}</p>
               <p className="truncate text-[13px] font-medium text-fg">{sejarahSubtitle}</p>
             </div>
           </button>
@@ -1152,7 +1262,7 @@ export default function AIScreen({
               <CalendarDays size={14} />
             </IconBadge>
             <div className="min-w-0 flex-1">
-              <p className="text-[12px] font-medium text-muted">Kalender</p>
+              <p className="text-[12px] font-medium text-muted">{tr(lang, "Kalender", "Calendar")}</p>
               <p className="truncate text-[13px] font-medium text-fg">{calendarSubtitle}</p>
             </div>
           </button>
@@ -1227,21 +1337,27 @@ export default function AIScreen({
         </div>
       </div>
 
-      {/* Bottom: Pengaturan & Opsi + Penghuni switcher */}
+      {/* Bottom: Pengaturan & Opsi + Authenticated User Profile Menu */}
       <div className="shrink-0 border-t border-sidebar-line p-2.5">
         <div className="flex flex-col gap-0.5">
           <SettingsMenu
             isAdmin={isAdmin}
+            isReadOnlyDemo={isReadOnlyDemo}
             onOpenSettings={onOpenSettings}
             onClearChat={handleClearChat}
-            onResetDemo={handleResetDemo}
-            onLeaveRoom={onLeaveRoom}
             onCloseDrawer={() => setMobileOpen(false)}
           />
-          <RoommateSwitcher
+          <UserAccountMenu
             state={state}
+            userProfile={userProfile}
             activeMemberId={activeMemberId}
-            onSelect={onSwitchMember}
+            memberRole={memberRole}
+            myRooms={myRooms}
+            isReadOnlyDemo={isReadOnlyDemo}
+            onSwitchRoom={onSwitchRoom}
+            onOpenRoomHub={onOpenRoomHub}
+            onUpdateProfileName={onUpdateProfileName}
+            onSignOut={onSignOut}
             onCloseDrawer={() => setMobileOpen(false)}
           />
         </div>
@@ -1321,23 +1437,49 @@ export default function AIScreen({
           </div>
         </header>
 
+        {isReadOnlyDemo && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface2/80 px-4 py-2 text-xs text-muted">
+            <span>
+              <strong className="font-semibold text-fg">
+                {tr(lang, "Mode Demo (Hanya Lihat)", "Read-Only Demo Preview")}
+              </strong>{" "}
+              —{" "}
+              {tr(
+                lang,
+                "Data contoh terisolasi. Daftar akun gratis untuk membuat kamar nyata.",
+                "Isolated synthetic data. Create a free account to manage your real household.",
+              )}
+            </span>
+            <button
+              type="button"
+              onClick={onSignOut}
+              className="btn btn-primary btn-sm h-7 rounded-full px-3 text-[11.5px]"
+            >
+              {tr(lang, "Masuk / Daftar", "Sign In / Sign Up")}
+            </button>
+          </div>
+        )}
+
         <ChatPanel
           state={state}
           activeMemberId={activeMemberId}
           now={now}
           thinking={thinking}
+          readOnly={isReadOnlyDemo}
           onSend={handleSend}
           onOpenCalendar={() => setModal("calendar")}
         />
       </div>
 
-      {modal === "manual" && (
+      {modal === "manual" && !isReadOnlyDemo && (
         <ManualModal state={state} activeMemberId={activeMemberId} onClose={() => setModal(null)} />
       )}
       {modal === "sejarah" && (
         <SejarahModal
           state={state}
           activeMemberId={activeMemberId}
+          memberRole={memberRole}
+          isReadOnlyDemo={isReadOnlyDemo}
           now={now}
           onClose={() => setModal(null)}
           onOpenBudgetChart={handleOpenBudgetAnalytics}
@@ -1348,17 +1490,36 @@ export default function AIScreen({
           state={state}
           now={now}
           onClose={() => setModal(null)}
-          onSendBudgetToChat={handleSendBudgetToChat}
+          onSendBudgetToChat={isReadOnlyDemo ? undefined : handleSendBudgetToChat}
         />
       )}
       {modal === "calendar" && (
-        <CalendarModal state={state} activeMemberId={activeMemberId} now={now} onClose={() => setModal(null)} />
+        <CalendarModal
+          state={state}
+          activeMemberId={activeMemberId}
+          memberRole={memberRole}
+          isReadOnlyDemo={isReadOnlyDemo}
+          now={now}
+          onClose={() => setModal(null)}
+        />
       )}
       {modal === "patungan" && (
-        <PatunganModal state={state} activeMemberId={activeMemberId} onClose={() => setModal(null)} />
+        <PatunganModal
+          state={state}
+          activeMemberId={activeMemberId}
+          isReadOnlyDemo={isReadOnlyDemo}
+          onClose={() => setModal(null)}
+        />
       )}
       {modal === "chores" && (
-        <ChoresModal state={state} activeMemberId={activeMemberId} now={now} onClose={() => setModal(null)} />
+        <ChoresModal
+          state={state}
+          activeMemberId={activeMemberId}
+          memberRole={memberRole}
+          isReadOnlyDemo={isReadOnlyDemo}
+          now={now}
+          onClose={() => setModal(null)}
+        />
       )}
     </div>
   );

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { safeExtractJson } from "@/lib/groq-client";
+import { verifyBearerUser } from "@/lib/serverAuth";
 import type { VerifyReceiptResult } from "@/lib/types";
 
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
@@ -15,6 +16,13 @@ function unreadableResult(summary = "Gambar tidak terbaca sebagai struk/bukti QR
 }
 
 export async function POST(req: Request) {
+  if (process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
+    const authUser = await verifyBearerUser(req);
+    if (!authUser) {
+      return NextResponse.json(unreadableResult("Autentikasi diperlukan untuk memverifikasi struk."), { status: 401 });
+    }
+  }
+
   let expectedTask: string | undefined;
   let expectedAmount: number | undefined;
   let imageDataUrl = "";

@@ -149,12 +149,13 @@ export function createDemoState(now: number = Date.now()): AppState {
 
   return {
     version: 5,
-    roomCode: "kos-melati-2b",
-    roomPassword: "sekamar123",
+    roomCode: "demo-preview-readonly",
+    roomPassword: "",
     stateVersion: 1,
     adminMemberId: "m-kelana",
     room: {
-      name: "Kos Melati 2B",
+      name: "Kos Melati 2B (Demo)",
+      description: "Kamar contoh sintetis (hanya lihat) — terisolasi dari data pengguna nyata.",
       type: "Kost",
       budget: 100000,
       reminderTime: "07:00",

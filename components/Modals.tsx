@@ -36,6 +36,7 @@ import {
   getSuccessionQueue,
 } from "@/lib/rotation";
 import { formatRp, parseRupiahInput, shortHash } from "@/lib/format";
+import { tr, useLang } from "@/lib/i18n";
 import { proofMeta } from "@/lib/image";
 import { memberNameColorClass } from "@/lib/memberColors";
 import { activePatunganBills, isBillFullyPaid } from "@/lib/patungan";
@@ -266,6 +267,7 @@ export function ManualModal({
   activeMemberId: string | null;
   onClose: () => void;
 }) {
+  const lang = useLang();
   const isAdmin = !!activeMemberId && activeMemberId === state.adminMemberId;
   const [title, setTitle] = useState("");
   const [category, setCategory] = useState<Category>("Pangan");
@@ -461,7 +463,7 @@ export function ManualModal({
           </p>
         )}
         <button type="button" className="btn btn-primary w-full py-2.5" disabled={blockedByProof} onClick={submit}>
-          Simpan Catatan
+          {tr(lang, "Simpan Catatan", "Save Entry")}
         </button>
       </div>
     </Modal>
@@ -472,16 +474,21 @@ export function ManualModal({
 export function SejarahModal({
   state,
   activeMemberId,
+  memberRole,
+  isReadOnlyDemo = false,
   now,
   onClose,
   onOpenBudgetChart,
 }: {
   state: AppState;
   activeMemberId: string | null;
+  memberRole?: "admin" | "member";
+  isReadOnlyDemo?: boolean;
   now: number;
   onClose: () => void;
   onOpenBudgetChart?: () => void;
 }) {
+  const lang = useLang();
   const [manual, setManual] = useState(false);
   const [copiedWa, setCopiedWa] = useState(false);
   const [lightbox, setLightbox] = useState<{
@@ -493,7 +500,8 @@ export function SejarahModal({
     aiStatus?: string;
   } | null>(null);
 
-  const isAdmin = !!activeMemberId && activeMemberId === state.adminMemberId;
+  const isAdmin =
+    !isReadOnlyDemo && (memberRole ? memberRole === "admin" : !!activeMemberId && activeMemberId === state.adminMemberId);
   const nowDate = new Date(now);
   const totalMonth = monthTotal(state.expenses, now);
   const catTotals = state.room.budgetEnabled ? categoryTotals(state.expenses, now) : null;
@@ -512,7 +520,7 @@ export function SejarahModal({
 
   return (
     <>
-      <Modal title="Sejarah Kamar" onClose={onClose}>
+      <Modal title={tr(lang, "Sejarah Kamar", "Room History")} onClose={onClose}>
         <div className="flex flex-col gap-4">
           {onOpenBudgetChart ? (
             <button
@@ -652,12 +660,12 @@ export function SejarahModal({
                         </span>
                         {e.cancelled ? (
                           <span className="text-[11px] text-subtle">Dibatalkan</span>
-                        ) : isAdmin || e.paidBy === activeMemberId ? (
+                        ) : !isReadOnlyDemo && (isAdmin || e.paidBy === activeMemberId) ? (
                           <button
                             type="button"
                             className="btn btn-ghost btn-sm h-6 px-2 text-[11px] text-bad hover:bg-bad-soft"
                             onClick={() => {
-                              if (!isAdmin && e.paidBy !== activeMemberId) return;
+                              if (isReadOnlyDemo || (!isAdmin && e.paidBy !== activeMemberId)) return;
                               updateState((s) => cancelEntry(s, e.id, activeMemberId));
                             }}
                           >
@@ -680,15 +688,17 @@ export function SejarahModal({
                 {copiedWa ? "Tersalin untuk WhatsApp" : "Salin untuk WhatsApp"}
               </span>
             </button>
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              disabled={state.members.length === 0}
-              onClick={() => setManual(true)}
-            >
-              <Plus size={14} />
-              Catat Aktivitas
-            </button>
+            {!isReadOnlyDemo && (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={state.members.length === 0}
+                onClick={() => setManual(true)}
+              >
+                <Plus size={14} />
+                Catat Aktivitas
+              </button>
+            )}
           </div>
         </div>
       </Modal>
@@ -712,10 +722,12 @@ export function SejarahModal({
 export function PatunganModal({
   state,
   activeMemberId,
+  isReadOnlyDemo = false,
   onClose,
 }: {
   state: AppState;
   activeMemberId: string | null;
+  isReadOnlyDemo?: boolean;
   onClose: () => void;
 }) {
   const [paying, setPaying] = useState<{ bill: Expense; share: PatunganShare } | null>(null);
@@ -798,7 +810,7 @@ export function PatunganModal({
                                   <span className="hidden rounded-full bg-warn-soft px-2 py-0.5 text-[11px] font-medium text-warn sm:inline">
                                     Belum bayar
                                   </span>
-                                  {payer?.qris && (
+                                  {!isReadOnlyDemo && payer?.qris && (
                                     <button
                                       type="button"
                                       className="btn btn-secondary btn-sm"
@@ -809,17 +821,19 @@ export function PatunganModal({
                                       QRIS
                                     </button>
                                   )}
-                                  <button
-                                    type="button"
-                                    className="btn btn-primary btn-sm"
-                                    onClick={() =>
-                                      state.room.requireProof
-                                        ? setPaying({ bill, share: sh })
-                                        : updateState((s) => setPatunganSharePaid(s, bill.id, sh.memberId, true))
-                                    }
-                                  >
-                                    Tandai Lunas
-                                  </button>
+                                  {!isReadOnlyDemo && (
+                                    <button
+                                      type="button"
+                                      className="btn btn-primary btn-sm"
+                                      onClick={() =>
+                                        state.room.requireProof
+                                          ? setPaying({ bill, share: sh })
+                                          : updateState((s) => setPatunganSharePaid(s, bill.id, sh.memberId, true))
+                                      }
+                                    >
+                                      Tandai Lunas
+                                    </button>
+                                  )}
                                 </>
                               )}
                             </div>
@@ -840,15 +854,17 @@ export function PatunganModal({
                 {copiedWa ? "Tersalin untuk WhatsApp" : "Salin untuk WhatsApp"}
               </span>
             </button>
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              disabled={state.members.length === 0}
-              onClick={() => setManual(true)}
-            >
-              <Plus size={14} />
-              Catat Aktivitas
-            </button>
+            {!isReadOnlyDemo && (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={state.members.length === 0}
+                onClick={() => setManual(true)}
+              >
+                <Plus size={14} />
+                Catat Aktivitas
+              </button>
+            )}
           </div>
         </div>
       </Modal>
@@ -876,19 +892,25 @@ function formatWhiteboardDate(date: Date): string {
 export function ChoresModal({
   state,
   activeMemberId,
+  memberRole,
+  isReadOnlyDemo = false,
   now,
   onClose,
 }: {
   state: AppState;
   activeMemberId: string | null;
+  memberRole?: "admin" | "member";
+  isReadOnlyDemo?: boolean;
   now: number;
   onClose: () => void;
 }) {
+  const lang = useLang();
   const [copiedWa, setCopiedWa] = useState(false);
   const [copiedTaskId, setCopiedTaskId] = useState<string | null>(null);
   const [confirmingChore, setConfirmingChore] = useState<Chore | null>(null);
   const nowDate = new Date(now);
-  const isAdmin = !!activeMemberId && activeMemberId === state.adminMemberId;
+  const isAdmin =
+    !isReadOnlyDemo && (memberRole ? memberRole === "admin" : !!activeMemberId && activeMemberId === state.adminMemberId);
   const appOrigin = typeof window !== "undefined" ? window.location.origin : "";
 
   const dailySummaryText = formatDailyBriefingWhatsApp(state, now, appOrigin);
@@ -917,7 +939,7 @@ export function ChoresModal({
   return (
     <>
       <Modal
-        title="Giliran Hari Ini"
+        title={tr(lang, "Giliran Hari Ini", "Today's Turns")}
         subtitle={formatWhiteboardDate(nowDate)}
         maxWidth="lg"
         onClose={onClose}
@@ -930,7 +952,7 @@ export function ChoresModal({
               className="inline-flex h-8 items-center gap-1.5 rounded-full border border-emerald-600/30 bg-emerald-50 px-3 text-xs font-medium text-emerald-700 transition-colors hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-400 dark:hover:bg-emerald-500/20"
             >
               <MessageCircle size={13} />
-              Kirim Ringkasan ke WA
+              {tr(lang, "Kirim Ringkasan ke WA", "Send Summary to WA")}
             </a>
             <button
               type="button"
@@ -938,7 +960,9 @@ export function ChoresModal({
               onClick={() => void copyForWa()}
             >
               {copiedWa ? <Check size={13} className="text-ok" /> : <Copy size={13} />}
-              <span className={copiedWa ? "text-ok" : ""}>{copiedWa ? "Tersalin" : "Salin Teks"}</span>
+              <span className={copiedWa ? "text-ok" : ""}>
+                {copiedWa ? tr(lang, "Tersalin", "Copied") : tr(lang, "Salin Teks", "Copy Text")}
+              </span>
             </button>
           </div>
         }
@@ -953,7 +977,7 @@ export function ChoresModal({
               const effId = getEffectiveAssignee(c, state.members, nowDate);
               const assignee = state.members.find((m) => m.id === effId) ?? null;
               const isMine = !!effId && effId === activeMemberId;
-              const canAct = !!effId && (isAdmin || isMine);
+              const canAct = !isReadOnlyDemo && !!effId && (isAdmin || isMine);
               const hasCost = (c.cost ?? 0) > 0;
 
               const queue = getSuccessionQueue(c, state.members, nowDate);
@@ -1055,7 +1079,7 @@ export function ChoresModal({
                           className="inline-flex h-7 items-center gap-1.5 rounded-full border border-emerald-600/30 bg-emerald-50 px-2.5 text-xs font-medium text-emerald-700 transition-colors hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-400 dark:hover:bg-emerald-500/20"
                         >
                           <MessageCircle size={12} />
-                          <span>Ingatkan WA</span>
+                          <span>{tr(lang, "Ingatkan WA", "Remind WA")}</span>
                         </a>
                         <button
                           type="button"
@@ -1082,7 +1106,7 @@ export function ChoresModal({
                             }
                           >
                             {hasCost ? <ImageUp size={12} /> : <Check size={12} />}
-                            {hasCost ? "Unggah Bukti" : "Selesai"}
+                            {hasCost ? tr(lang, "Unggah Bukti", "Upload Proof") : tr(lang, "Selesai", "Done")}
                           </button>
                         )}
                         <SwapTurnDropdown

@@ -6,13 +6,12 @@ import {
   Loader2,
   MessageSquarePlus,
   ShoppingBag,
-  Sparkles,
   Users,
   Wallet,
 } from "lucide-react";
 import { BudgetChartCard } from "./ChatCards";
 import RichText from "./RichText";
-import { Modal } from "./ui";
+import { BrandMark, Modal } from "./ui";
 import {
   type AnalyticsPeriod,
   buildBudgetInsight,
@@ -20,6 +19,7 @@ import {
   computeWorkloadAnalytics,
 } from "@/lib/analytics";
 import { formatRp } from "@/lib/format";
+import { tr, useLang } from "@/lib/i18n";
 import { formatShortIndoDate } from "@/lib/rotation";
 import { getSyncStatusServerSnapshot, getSyncStatusSnapshot, subscribeSyncStatus } from "@/lib/storage";
 import type { AppState } from "@/lib/types";
@@ -169,8 +169,9 @@ export default function BudgetAnalyticsModal({
   now: number;
   initialTab?: AnalyticsTab;
   onClose: () => void;
-  onSendBudgetToChat: () => void;
+  onSendBudgetToChat?: () => void;
 }) {
+  const lang = useLang();
   const [tab, setTab] = useState<AnalyticsTab>(initialTab);
   const [period, setPeriod] = useState<AnalyticsPeriod>("this_month");
 
@@ -224,26 +225,42 @@ export default function BudgetAnalyticsModal({
 
   const primaryConsumptionInsight = consumption.insights[0] ?? null;
 
+  const periodLabels: Record<AnalyticsPeriod, string> = {
+    this_month: tr(lang, "Bulan Ini", "This Month"),
+    last_3_months: tr(lang, "3 Bulan", "3 Months"),
+    all_time: tr(lang, "Semua", "All"),
+  };
+
   return (
     <Modal
       title="Budget & Analytics"
-      subtitle={`${state.room.name || "Kamar"} · Budget, pembelian, dan distribusi tugas`}
+      subtitle={`${state.room.name || tr(lang, "Kamar", "Room")} · ${tr(
+        lang,
+        "Budget, pembelian, dan distribusi tugas",
+        "Budget, purchasing, and workload distribution",
+      )}`}
       maxWidth="lg"
       onClose={onClose}
       footer={
         tab === "budget" ? (
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-[11.5px] text-subtle">
-              Dihitung otomatis dari catatan pengeluaran bulan ini
+              {tr(
+                lang,
+                "Dihitung otomatis dari catatan pengeluaran bulan ini",
+                "Computed automatically from this month's expense records",
+              )}
             </span>
-            <button
-              type="button"
-              onClick={onSendBudgetToChat}
-              className="btn btn-secondary btn-sm h-8 rounded-full px-3 text-xs"
-            >
-              <MessageSquarePlus size={13} />
-              Kirim Ringkasan ke Chat
-            </button>
+            {onSendBudgetToChat && (
+              <button
+                type="button"
+                onClick={onSendBudgetToChat}
+                className="btn btn-secondary btn-sm h-8 rounded-full px-3 text-xs"
+              >
+                <MessageSquarePlus size={13} />
+                {tr(lang, "Kirim Ringkasan ke Chat", "Send Summary to Chat")}
+              </button>
+            )}
           </div>
         ) : undefined
       }
@@ -317,7 +334,7 @@ export default function BudgetAnalyticsModal({
                       period === opt.id ? "bg-surface text-fg shadow-xs" : "text-muted hover:text-fg"
                     }`}
                   >
-                    {opt.label}
+                    {periodLabels[opt.id]}
                   </button>
                 ))}
               </div>
@@ -336,8 +353,8 @@ export default function BudgetAnalyticsModal({
 
             <div className="rounded-2xl border border-line bg-surface2/50 p-3.5">
               <div className="mb-1.5 flex items-center gap-1.5 text-[11.5px] font-medium text-accent">
-                <Sparkles size={12} />
-                Ringkasan Budget Bulan Ini
+                <BrandMark size={15} />
+                {tr(lang, "Ringkasan Budget Bulan Ini", "Monthly Budget Summary")}
               </div>
               <RichText text={budgetInsight} members={state.members} />
             </div>
@@ -406,7 +423,7 @@ export default function BudgetAnalyticsModal({
                 {/* At Most ONE Concise Insight */}
                 {primaryConsumptionInsight && (
                   <p className="flex items-start gap-2 rounded-xl border border-line bg-surface2/40 px-3.5 py-2.5 text-[12.5px] leading-relaxed text-prose">
-                    <Sparkles size={13} className="mt-0.5 shrink-0 text-accent" />
+                    <BrandMark size={15} className="mt-0.5" />
                     <span>{primaryConsumptionInsight}</span>
                   </p>
                 )}
@@ -541,7 +558,11 @@ export default function BudgetAnalyticsModal({
 
                 {/* Small explanatory note */}
                 <p className="text-[11px] text-subtle">
-                  Distribusi berdasarkan jumlah penugasan tercatat, bukan estimasi beban fisik.
+                  {tr(
+                    lang,
+                    "Distribusi berdasarkan jumlah penugasan tercatat, bukan estimasi beban fisik.",
+                    "Distribution is based on recorded task assignments, not estimated physical effort.",
+                  )}
                 </p>
               </>
             )}

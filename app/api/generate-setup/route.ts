@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { callGroqJson } from "@/lib/groq-client";
 import { clampDays, getLocalDateStr } from "@/lib/rotation";
+import { verifyBearerUser } from "@/lib/serverAuth";
 import type { Category, Chore, ChoreMode, Member, RoomType } from "@/lib/types";
 
 interface GeneratedTask {
@@ -211,11 +212,19 @@ function normalizeGeneratedTasks(
 }
 
 export async function POST(req: Request) {
+  if (process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
+    const authUser = await verifyBearerUser(req);
+    if (!authUser) {
+      return NextResponse.json({ error: "Autentikasi diperlukan." }, { status: 401 });
+    }
+  }
+
   let roomName = "";
   let roomType: RoomType = "Kost";
   let members: Array<{ id: string; name: string; away?: boolean }> = [];
   let currentTasks: Chore[] = [];
   let messages: Array<{ role: "user" | "assistant"; content: string }> = [];
+  let lang: "id" | "en" = "id";
 
   try {
     const body = (await req.json()) as {
@@ -224,6 +233,7 @@ export async function POST(req: Request) {
       members?: Member[];
       currentTasks?: Chore[];
       messages?: Array<{ role: "user" | "assistant"; content: string }>;
+      lang?: "id" | "en";
     };
     roomName = typeof body.roomName === "string" ? body.roomName : "";
     roomType = body.roomType ?? "Kost";
@@ -232,6 +242,7 @@ export async function POST(req: Request) {
       : [];
     currentTasks = Array.isArray(body.currentTasks) ? body.currentTasks : [];
     messages = Array.isArray(body.messages) ? body.messages.slice(-8) : [];
+    lang = body.lang === "en" ? "en" : "id";
   } catch {
     return NextResponse.json({ error: "Payload tidak valid" }, { status: 400 });
   }
@@ -289,7 +300,11 @@ ATURAN KLARIFIKASI:
 - Selama ada minimal 1 tugas yang dapat dikenali (meski ada typo atau tanpa harga/durasi pasti), LANGSUNG kembalikan status "ready" dengan daftar tasks lengkap!
 
 GAYA BAHASA:
-- Bahasa Indonesia bersih, natural, profesional (tanpa bahasa gaul).
+- ${
+    lang === "en"
+      ? "Reply in clean, natural English for `summary` and `question` (and clean English or user's task names for `tasks[].name`), while keeping IDR Rupiah integer numbers and exact JSON keys."
+      : "Bahasa Indonesia bersih, natural, profesional (tanpa bahasa gaul)."
+  }
 
 KONTEKS KAMAR:
 Kamar: ${roomName || "Kamar Baru"} (${roomType})

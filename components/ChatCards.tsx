@@ -5,8 +5,8 @@ import { CalendarDays, Check, Image as ImageIcon, ImageUp, PieChart, Plus, QrCod
 import { ChoreIcon, IconBadge } from "./ui";
 import { ConfirmPaidChoreModal, ManualModal, PatunganPayModal } from "./Modals";
 import { ProofLightbox, formatProofTimestamp } from "./ProofUI";
-import SwapTurnDropdown from "./SwapTurnDropdown";
 import { CATEGORIES, budgetSnapshot, categoryTotals, currentMonthExpenses } from "@/lib/budget";
+import { tr, useLang } from "@/lib/i18n";
 import {
   choreCostLabel,
   choreModeLabel,
@@ -55,6 +55,7 @@ export function BudgetChartCard({
   now: number;
   embedded?: boolean;
 }) {
+  const lang = useLang();
   const [mode, setMode] = useState<"kategori" | "penghuni">("kategori");
   const [activeId, setActiveId] = useState<string | null>(null);
 
@@ -122,12 +123,12 @@ export function BudgetChartCard({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 text-xs font-semibold text-fg">
           <PieChart size={14} className="text-accent" />
-          <span>Grafik Pengeluaran Bulan Ini</span>
+          <span>{tr(lang, "Grafik Pengeluaran Bulan Ini", "Monthly Spending Chart")}</span>
         </div>
         <div
           className="inline-flex rounded-lg border border-line bg-surface2 p-0.5"
           role="tablist"
-          aria-label="Mode tampilan grafik pengeluaran"
+          aria-label={tr(lang, "Mode tampilan grafik pengeluaran", "Spending chart mode")}
         >
           <button
             type="button"
@@ -141,7 +142,7 @@ export function BudgetChartCard({
               mode === "kategori" ? "bg-surface text-fg shadow-xs" : "text-muted hover:text-fg"
             }`}
           >
-            Per Kategori
+            {tr(lang, "Per Kategori", "By Category")}
           </button>
           <button
             type="button"
@@ -155,7 +156,7 @@ export function BudgetChartCard({
               mode === "penghuni" ? "bg-surface text-fg shadow-xs" : "text-muted hover:text-fg"
             }`}
           >
-            Per Penghuni
+            {tr(lang, "Per Penghuni", "By Member")}
           </button>
         </div>
       </div>
@@ -285,9 +286,9 @@ export function BudgetChartCard({
 }
 
 /**
- * Compact h-8 action controls shared across ChatCards and the Live Sitrep card:
- * - shift: Tukar ONLY (continuous daily reminder until durationDays expires)
- * - interval / event: free tasks complete immediately; paid tasks (cost > 0) open ConfirmPaidChoreModal
+ * Compact h-8 completion controls shared across ChatCards and the Live Sitrep card:
+ * - shift: rotates automatically (no swap button in chat to prevent accidental turn swaps)
+ * - interval / event: free tasks complete via Selesai/Done; paid tasks (cost > 0) open ConfirmPaidChoreModal via Unggah Bukti/Upload Proof
  */
 export function ChoreActionButtons({
   chore,
@@ -300,6 +301,7 @@ export function ChoreActionButtons({
   activeMemberId: string | null;
   nowDate: Date;
 }) {
+  const lang = useLang();
   const [confirming, setConfirming] = useState(false);
   const effId = getEffectiveAssignee(chore, state.members, nowDate);
   const isMine = !!effId && effId === activeMemberId;
@@ -311,35 +313,29 @@ export function ChoreActionButtons({
   const isAdmin = !!activeMemberId && activeMemberId === state.adminMemberId;
   const canAct = !!effId && (isAdmin || isMine);
 
-  if (!canAct) return null;
+  if (!canAct || chore.mode === "shift") return null;
 
   return (
     <>
       <div className="flex shrink-0 items-center gap-1.5">
-        {chore.mode !== "shift" && (
-          <button
-            type="button"
-            className={`btn btn-sm h-8 text-[12.5px] ${primaryBtn ? "btn-primary" : "btn-secondary"}`}
-            disabled={!effId}
-            onClick={() =>
-              hasCost
-                ? setConfirming(true)
-                : updateState((s) => doneChore(s, chore.id, activeMemberId, undefined, undefined, new Date()))
-            }
-            aria-label={hasCost ? `Unggah bukti untuk ${chore.name}` : `Tandai ${chore.name} selesai`}
-          >
-            {hasCost ? <ImageUp size={13} /> : <Check size={13} />}
-            {hasCost ? "Unggah Bukti" : "Selesai"}
-          </button>
-        )}
-        <SwapTurnDropdown
-          chore={chore}
-          state={state}
-          activeMemberId={activeMemberId}
-          nowDate={nowDate}
-          variant="secondary"
+        <button
+          type="button"
+          className={`btn btn-sm h-8 text-[12.5px] ${primaryBtn ? "btn-primary" : "btn-secondary"}`}
           disabled={!effId}
-        />
+          onClick={() =>
+            hasCost
+              ? setConfirming(true)
+              : updateState((s) => doneChore(s, chore.id, activeMemberId, undefined, undefined, new Date()))
+          }
+          aria-label={
+            hasCost
+              ? tr(lang, `Unggah bukti untuk ${chore.name}`, `Upload proof for ${chore.name}`)
+              : tr(lang, `Tandai ${chore.name} selesai`, `Mark ${chore.name} done`)
+          }
+        >
+          {hasCost ? <ImageUp size={13} /> : <Check size={13} />}
+          {hasCost ? tr(lang, "Unggah Bukti", "Upload Proof") : tr(lang, "Selesai", "Done")}
+        </button>
       </div>
       {confirming && (
         <ConfirmPaidChoreModal

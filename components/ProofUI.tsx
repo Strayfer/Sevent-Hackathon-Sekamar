@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { CheckCircle2, CircleAlert, ImageUp, Loader2, Trash2, X } from "lucide-react";
+import { getCurrentAccessToken } from "@/lib/auth";
 import { formatRp } from "@/lib/format";
 import { compressReceiptImage } from "@/lib/image";
 import type { VerifyReceiptResult } from "@/lib/types";
@@ -31,9 +32,12 @@ export async function verifyReceiptWithApi(
   expectedAmount?: number,
 ): Promise<VerifyReceiptResult> {
   try {
+    const token = await getCurrentAccessToken();
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (token) headers.Authorization = `Bearer ${token}`;
     const res = await fetch("/api/verify-receipt", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify({ imageDataUrl, expectedTask, expectedAmount }),
     });
     if (!res.ok) {

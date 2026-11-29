@@ -12,10 +12,8 @@ import {
   ChevronDown,
   ChevronUp,
   CircleAlert,
-  Copy,
   Droplets,
   Eye,
-  EyeOff,
   ImageUp,
   ListChecks,
   Loader2,
@@ -28,7 +26,6 @@ import {
   ShieldCheck,
   ShoppingBasket,
   SlidersHorizontal,
-  Sparkles,
   SprayCan,
   Sun,
   Tag,
@@ -39,7 +36,8 @@ import {
   Wallet,
   Zap,
 } from "lucide-react";
-import { Avatar, Logo, Modal, Toggle } from "./ui";
+import { Avatar, BrandMark, Logo, Modal, Toggle } from "./ui";
+import RoomInvitesPanel from "./RoomInvitesPanel";
 import {
   getA11yServerSnapshot,
   getA11ySnapshot,
@@ -49,11 +47,14 @@ import {
   updateA11y,
   type TextScale,
 } from "@/lib/a11y";
-import { addMemberToRoom, removeMemberFromRoom, setAway, transferAdmin } from "@/lib/actions";
+import { removeMemberFromRoom, setAway, transferAdmin } from "@/lib/actions";
+import { getCurrentAccessToken } from "@/lib/auth";
 import { CATEGORIES, budgetSnapshot, categoryTotals } from "@/lib/budget";
 import { formatRp, parseRupiahInput, uid } from "@/lib/format";
+import { tr, useLang } from "@/lib/i18n";
 import { compressImage } from "@/lib/image";
 import { MEMBER_COLOR_OPTIONS, getMemberColorOption, memberNameColorClass } from "@/lib/memberColors";
+import { removeRoomMemberRpc, transferRoomAdminRpc } from "@/lib/roomSync";
 import {
   INTERVAL_PRESETS,
   SHIFT_PRESETS,
@@ -65,7 +66,7 @@ import {
   getLocalDateStr,
   getValidOrder,
 } from "@/lib/rotation";
-import { setActiveMemberId, toggleTheme, updateState } from "@/lib/storage";
+import { toggleTheme, updateState } from "@/lib/storage";
 import type { GenerateSetupResponse } from "@/app/api/generate-setup/route";
 import type { AppState, Category, Chore, ChoreMode, Member, Qris, RoomType } from "@/lib/types";
 
@@ -79,12 +80,12 @@ const AI_SETUP_EXAMPLES = [
 
 const ROOM_TYPES: RoomType[] = ["Asrama", "Kost", "Kontrakan", "Apartemen"];
 
-const TABS: { id: SettingsTab; label: string; icon: React.ReactNode }[] = [
-  { id: "umum", label: "Umum", icon: <SlidersHorizontal size={16} /> },
-  { id: "penghuni", label: "Penghuni", icon: <Users size={16} /> },
-  { id: "tugas", label: "Tugas & Giliran", icon: <ListChecks size={16} /> },
-  { id: "budget", label: "Budget", icon: <Wallet size={16} /> },
-  { id: "aksesibilitas", label: "Aksesibilitas", icon: <Accessibility size={16} /> },
+const TABS: { id: SettingsTab; label: string; enLabel: string; icon: React.ReactNode }[] = [
+  { id: "umum", label: "Umum", enLabel: "General", icon: <SlidersHorizontal size={16} /> },
+  { id: "penghuni", label: "Penghuni", enLabel: "Roommates", icon: <Users size={16} /> },
+  { id: "tugas", label: "Tugas & Giliran", enLabel: "Tasks & Turns", icon: <ListChecks size={16} /> },
+  { id: "budget", label: "Budget", enLabel: "Budget", icon: <Wallet size={16} /> },
+  { id: "aksesibilitas", label: "Aksesibilitas", enLabel: "Accessibility", icon: <Accessibility size={16} /> },
 ];
 
 const SCALES: { value: TextScale; label: string; pct: string }[] = [
@@ -113,6 +114,8 @@ function patchChore(s: AppState, id: string, patch: Partial<Chore>): AppState {
 export default function SetupScreen({
   state,
   activeMemberId,
+  memberRole,
+  isReadOnlyDemo = false,
   isOnboarding,
   initialTab = "umum",
   createdBanner = false,
@@ -121,26 +124,24 @@ export default function SetupScreen({
 }: {
   state: AppState;
   activeMemberId: string | null;
+  memberRole?: "admin" | "member";
+  isReadOnlyDemo?: boolean;
   isOnboarding: boolean;
   initialTab?: SettingsTab;
   createdBanner?: boolean;
   onDone: () => void;
   onGoHome: () => void;
 }) {
+  const lang = useLang();
   const { room, members, chores } = state;
   const [now] = useState(() => Date.now());
   const [tab, setTab] = useState<SettingsTab>(initialTab);
-  const [newName, setNewName] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [viewing, setViewing] = useState<Member | null>(null);
   const [qrisError, setQrisError] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<string[]>([]);
   const [budgetDraft, setBudgetDraft] = useState(room.budget);
   const [budgetSaved, setBudgetSaved] = useState(false);
-  const [passwordDraft, setPasswordDraft] = useState(state.roomPassword);
-  const [showPassword, setShowPassword] = useState(false);
-  const [passwordSaved, setPasswordSaved] = useState(false);
-  const [passwordCopied, setPasswordCopied] = useState(false);
   const [setupMode, setSetupMode] = useState<"ai" | "manual">("ai");
   const [aiPrompt, setAiPrompt] = useState("");
   const [aiMessages, setAiMessages] = useState<Array<{ role: "user" | "assistant"; content: string }>>([]);
@@ -154,8 +155,10 @@ export default function SetupScreen({
   const a11y = useSyncExternalStore(subscribeA11y, getA11ySnapshot, getA11yServerSnapshot);
   const ttsSupported = useSyncExternalStore(emptySub, isSpeechSynthesisSupported, () => false);
 
-  const isAdmin = !!activeMemberId && activeMemberId === state.adminMemberId;
-  const canEditRoom = isOnboarding || isAdmin;
+  // Trusted role comes from public.room_members (never editable client state)
+  const isAdmin =
+    !isReadOnlyDemo && (memberRole ? memberRole === "admin" : !!activeMemberId && activeMemberId === state.adminMemberId);
+  const canEditRoom = !isReadOnlyDemo && (isOnboarding || isAdmin);
   const adminMember = members.find((m) => m.id === state.adminMemberId) ?? members[0] ?? null;
 
   const lastAiMessage = aiMessages[aiMessages.length - 1];
@@ -179,15 +182,19 @@ export default function SetupScreen({
     setAiBusy(true);
 
     try {
+      const accessToken = await getCurrentAccessToken();
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
       const res = await fetch("/api/generate-setup", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({
           roomName: room.name,
           roomType: room.type,
           members,
           currentTasks: chores,
           messages: nextMessages,
+          lang,
         }),
       });
       const data = (await res.json()) as GenerateSetupResponse & { error?: string };
@@ -283,21 +290,7 @@ export default function SetupScreen({
     }
   }
 
-  function addMember() {
-    if (!canEditRoom) return;
-    const name = newName.trim();
-    if (!name) return;
-    let createdId = "";
-    updateState((s) => {
-      const res = addMemberToRoom(s, name);
-      createdId = res.member.id;
-      return res.state;
-    });
-    if (!activeMemberId && createdId) setActiveMemberId(createdId);
-    setNewName("");
-  }
-
-  function removeMember(m: Member) {
+  async function removeMember(m: Member) {
     if (!canEditRoom) return;
     if (m.id === state.adminMemberId) {
       setErrors([`${m.name} adalah Admin Kamar. Pindahkan peran Admin terlebih dahulu sebelum menghapus.`]);
@@ -308,45 +301,27 @@ export default function SetupScreen({
       return;
     }
     setErrors([]);
-    updateState((s) => removeMemberFromRoom(s, m.id));
-    if (activeMemberId === m.id) {
-      const next = members.find((x) => x.id !== m.id);
-      setActiveMemberId(next?.id ?? null);
+    const rpcRes = await removeRoomMemberRpc(state.roomCode, m.id);
+    if (!rpcRes.ok) {
+      setErrors([rpcRes.error ?? "Gagal menghapus anggota kamar."]);
+      return;
     }
+    updateState((s) => removeMemberFromRoom(s, m.id));
   }
 
-  function handleTransferAdmin(m: Member) {
+  async function handleTransferAdmin(m: Member) {
     if (!canEditRoom || m.id === state.adminMemberId) return;
     if (
       window.confirm(
         `Serahkan hak Admin ke ${m.name}? Kamu akan kehilangan akses untuk mengubah pengaturan kamar.`,
       )
     ) {
+      const rpcRes = await transferRoomAdminRpc(state.roomCode, m.id);
+      if (!rpcRes.ok) {
+        setErrors([rpcRes.error ?? "Gagal memindahkan peran Admin."]);
+        return;
+      }
       updateState((s) => transferAdmin(s, m.id));
-    }
-  }
-
-  function savePassword() {
-    if (!canEditRoom) return;
-    const trimmed = passwordDraft.trim();
-    if (trimmed.length < 4) {
-      setErrors(["Kata sandi kamar minimal 4 karakter."]);
-      return;
-    }
-    setErrors([]);
-    updateState((s) => ({ ...s, roomPassword: trimmed }));
-    setPasswordSaved(true);
-    window.setTimeout(() => setPasswordSaved(false), 1800);
-  }
-
-  async function copyPassword() {
-    if (!canEditRoom) return;
-    try {
-      await navigator.clipboard.writeText(state.roomPassword);
-      setPasswordCopied(true);
-      window.setTimeout(() => setPasswordCopied(false), 1800);
-    } catch {
-      // clipboard unavailable
     }
   }
 
@@ -359,9 +334,12 @@ export default function SetupScreen({
       const preview: Qris = { image: dataUrl, accountName: m.name, hash, verified: false };
       updateState((s) => patchMember(s, m.id, { qris: preview }));
       try {
+        const accessToken = await getCurrentAccessToken();
+        const headers: Record<string, string> = { "Content-Type": "application/json" };
+        if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
         const res = await fetch("/api/verify-qris", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers,
           body: JSON.stringify({ image: dataUrl, hash, memberName: m.name }),
         });
         const json = (await res.json()) as { verified: boolean; accountName?: string; message?: string };
@@ -562,7 +540,9 @@ export default function SetupScreen({
               <Logo size={32} />
             </button>
             <div className="min-w-0">
-              <h1 className="title-soft truncate text-base font-semibold leading-tight">Pengaturan Kamar</h1>
+              <h1 className="title-soft truncate text-base font-semibold leading-tight">
+                {tr(lang, "Pengaturan Kamar", "Room Settings")}
+              </h1>
               <p className="truncate text-xs text-subtle">
                 {room.name.trim() || "Kamar Baru"}
               </p>
@@ -587,8 +567,8 @@ export default function SetupScreen({
             ) : (
               <button type="button" className="btn btn-secondary btn-sm" onClick={saveAndReturn}>
                 <ArrowLeft size={15} />
-                <span className="hidden sm:inline">Kembali ke Asisten</span>
-                <span className="sm:hidden">Asisten</span>
+                <span className="hidden sm:inline">{tr(lang, "Kembali ke Asisten", "Back to Assistant")}</span>
+                <span className="sm:hidden">{tr(lang, "Asisten", "Assistant")}</span>
               </button>
             )}
           </div>
@@ -614,7 +594,7 @@ export default function SetupScreen({
                 className={`btn btn-sm shrink-0 rounded-full ${active ? "btn-primary" : "btn-ghost"}`}
               >
                 {t.icon}
-                {t.label}
+                {lang === "en" ? t.enLabel : t.label}
               </button>
             );
           })}
@@ -645,7 +625,7 @@ export default function SetupScreen({
                   }`}
                 >
                   <span className={active ? "text-accent" : "text-subtle"}>{t.icon}</span>
-                  <span>{t.label}</span>
+                  <span>{lang === "en" ? t.enLabel : t.label}</span>
                 </button>
               );
             })}
@@ -660,8 +640,14 @@ export default function SetupScreen({
                 role="status"
                 className="animate-rise mb-5 flex items-start gap-2.5 rounded-2xl border border-[var(--accent)]/30 bg-accent-soft px-4 py-3 text-[13px] text-fg"
               >
-                <Sparkles size={15} className="mt-0.5 shrink-0 text-accent" />
-                <p>Kamar berhasil dibuat — atur tugas, giliran, dan aturan kamar terlebih dahulu.</p>
+                <BrandMark size={16} className="mt-0.5" />
+                <p>
+                  {tr(
+                    lang,
+                    "Kamar berhasil dibuat — atur tugas, giliran, dan aturan kamar terlebih dahulu.",
+                    "Room created — set up your tasks, turns, and room rules first.",
+                  )}
+                </p>
               </div>
             )}
 
@@ -715,55 +701,28 @@ export default function SetupScreen({
                     />
                   </div>
 
-                  {/* Admin-only Kata Sandi Kamar (NEVER rendered in DOM for non-admins) */}
-                  <div className="py-5">
+                  {/* Optional Room Description (plaintext room passwords removed in favor of private invitations) */}
+                  <div className="flex flex-col gap-3 py-5 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
                     <div className="min-w-0">
-                      <label htmlFor="room-password" className="block text-sm font-medium text-fg">
-                        Kata Sandi Kamar
+                      <label htmlFor="room-desc" className="block text-sm font-medium text-fg">
+                        {tr(lang, "Deskripsi Kamar (Opsional)", "Room Description (Optional)")}
                       </label>
                       <p className="mt-0.5 text-xs text-subtle">
-                        Dipakai penghuni lain saat bergabung ke kamar ini.
+                        {tr(
+                          lang,
+                          "Catatan singkat tentang kamar. Akses penghuni baru kini dikelola lewat Undangan Privat di tab Penghuni.",
+                          "Short note about your room. New roommates join via Private Invitations in the Roommates tab.",
+                        )}
                       </p>
                     </div>
-                    {canEditRoom ? (
-                      <div className="mt-3 flex flex-wrap gap-2">
-                        <div className="input-group min-w-0 flex-1 basis-48">
-                          <input
-                            id="room-password"
-                            type={showPassword ? "text" : "password"}
-                            className="input-bare"
-                            value={passwordDraft}
-                            onChange={(e) => setPasswordDraft(e.target.value)}
-                            placeholder="Minimal 4 karakter"
-                          />
-                          <button
-                            type="button"
-                            className="shrink-0 text-subtle hover:text-fg"
-                            onClick={() => setShowPassword((v) => !v)}
-                            aria-label={showPassword ? "Sembunyikan kata sandi" : "Tampilkan kata sandi"}
-                          >
-                            {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
-                          </button>
-                        </div>
-                        <button
-                          type="button"
-                          className="btn btn-secondary shrink-0"
-                          onClick={() => void copyPassword()}
-                          title="Salin kata sandi kamar"
-                        >
-                          {passwordCopied ? <Check size={14} className="text-ok" /> : <Copy size={14} />}
-                          {passwordCopied ? "Tersalin" : "Salin"}
-                        </button>
-                        <button type="button" className="btn btn-primary shrink-0" onClick={savePassword}>
-                          {passwordSaved ? <Check size={14} /> : null}
-                          {passwordSaved ? "Tersimpan" : "Simpan"}
-                        </button>
-                      </div>
-                    ) : (
-                      <p className="mt-2.5 rounded-xl border border-line bg-surface2 px-3.5 py-2.5 text-xs text-subtle">
-                        Hanya Admin Kamar yang dapat melihat kata sandi kamar.
-                      </p>
-                    )}
+                    <input
+                      id="room-desc"
+                      className={`input sm:w-64 ${!canEditRoom ? "cursor-not-allowed opacity-70" : ""}`}
+                      placeholder={tr(lang, "Contoh: Lantai 2, 4 penghuni", "e.g., 2nd floor, 4 roommates")}
+                      value={room.description ?? ""}
+                      disabled={!canEditRoom}
+                      onChange={(e) => patchRoom({ description: e.target.value })}
+                    />
                   </div>
 
                   <div className="flex flex-col gap-3 py-5">
@@ -863,15 +822,16 @@ export default function SetupScreen({
                         <div key={m.id} className="py-4">
                           <div className="flex flex-wrap items-center gap-3">
                             <Avatar name={m.name} index={i} size={32} />
-                            <input
-                              className={`input min-w-0 flex-1 basis-36 py-1.5 font-medium ${
-                                memberColorOpt ? memberColorOpt.textCls : ""
-                              } ${!canEditRoom ? "cursor-not-allowed opacity-70" : ""}`}
-                              value={m.name}
-                              disabled={!canEditRoom}
-                              aria-label={`Nama penghuni ${i + 1}`}
-                              onChange={(e) => patchMemberSafe(m.id, { name: e.target.value })}
-                            />
+                            <div className="min-w-0 flex-1 basis-36">
+                              <p className={`truncate text-sm font-semibold ${memberColorOpt ? memberColorOpt.textCls : "text-fg"}`}>
+                                {m.name}
+                              </p>
+                              <p className="text-[11px] text-subtle">
+                                {m.userId
+                                  ? tr(lang, "Akun terverifikasi", "Verified account")
+                                  : tr(lang, "Profil lama (belum tertaut akun)", "Legacy member (unclaimed)")}
+                              </p>
+                            </div>
                             <div className="flex items-center gap-2.5">
                               <span className="text-xs text-muted">Sedang Pergi</span>
                               <Toggle
@@ -887,7 +847,7 @@ export default function SetupScreen({
                                 <button
                                   type="button"
                                   className="btn btn-ghost btn-icon btn-sm"
-                                  onClick={() => removeMember(m)}
+                                  onClick={() => void removeMember(m)}
                                   aria-label={`Hapus ${m.name}`}
                                 >
                                   <Trash2 size={15} />
@@ -907,7 +867,7 @@ export default function SetupScreen({
                                 <button
                                   type="button"
                                   className="btn btn-ghost btn-sm"
-                                  onClick={() => handleTransferAdmin(m)}
+                                  onClick={() => void handleTransferAdmin(m)}
                                 >
                                   <ShieldCheck size={13} />
                                   Jadikan Admin
@@ -1035,25 +995,12 @@ export default function SetupScreen({
                   </div>
                 )}
 
-                {canEditRoom && (
-                  <form
-                    className="mt-4 flex gap-2 border-t border-line pt-4"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      addMember();
-                    }}
-                  >
-                    <input
-                      className="input"
-                      placeholder="Tambah nama penghuni baru"
-                      value={newName}
-                      onChange={(e) => setNewName(e.target.value)}
-                    />
-                    <button type="submit" className="btn btn-secondary" disabled={!newName.trim()}>
-                      <Plus size={16} />
-                      Tambah
-                    </button>
-                  </form>
+                {canEditRoom && !isReadOnlyDemo && (
+                  <RoomInvitesPanel
+                    roomCode={state.roomCode}
+                    roomName={room.name}
+                    members={members}
+                  />
                 )}
               </section>
             )}
@@ -1087,8 +1034,8 @@ export default function SetupScreen({
                             : "text-muted hover:text-fg"
                         }`}
                       >
-                        <Sparkles size={13} className={setupMode === "ai" ? "text-accent" : ""} />
-                        Mode AI
+                        <BrandMark size={14} />
+                        {tr(lang, "Mode AI", "AI Mode")}
                       </button>
                       <button
                         type="button"
@@ -1114,8 +1061,8 @@ export default function SetupScreen({
                       <div className="flex items-start justify-between gap-3">
                         <div>
                           <p className="flex items-center gap-1.5 text-sm font-medium text-fg">
-                            <Sparkles size={15} className="text-accent" />
-                            Jelaskan rencana tugas &amp; aturan kamarmu
+                            <BrandMark size={16} />
+                            {tr(lang, "Jelaskan rencana tugas & aturan kamarmu", "Describe your room tasks & rules")}
                           </p>
                           <p className="mt-1 text-xs leading-relaxed text-muted">
                             Tulis saja dalam bahasa sehari-hari. AI akan menyusun jadwal, membagi giliran awal secara
@@ -1636,8 +1583,8 @@ export default function SetupScreen({
                     {suggestions.length > 0 && (
                       <div className="mt-4">
                         <p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-muted">
-                          <Sparkles size={14} />
-                          Saran untuk {room.type}
+                          <BrandMark size={14} />
+                          {tr(lang, `Saran untuk ${room.type}`, `Suggestions for ${room.type}`)}
                         </p>
                         <div className="flex flex-wrap gap-2">
                           {suggestions.map((sug) => (

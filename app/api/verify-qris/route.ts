@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { verifyBearerUser } from "@/lib/serverAuth";
+
 interface Body {
   image?: string;
   hash?: string;
@@ -7,9 +9,16 @@ interface Body {
 
 /**
  * Light-weight QRIS check: validates the (already compressed) image payload and
- * returns the account name to show. It does not store anything on the server.
+ * returns the account name to show. Requires an authenticated Supabase session.
  */
 export async function POST(req: Request) {
+  if (process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
+    const authUser = await verifyBearerUser(req);
+    if (!authUser) {
+      return NextResponse.json({ verified: false, message: "Autentikasi diperlukan" }, { status: 401 });
+    }
+  }
+
   let body: Body;
   try {
     body = (await req.json()) as Body;
@@ -32,4 +41,3 @@ export async function POST(req: Request) {
   }
   return NextResponse.json({ verified: true, accountName });
 }
-

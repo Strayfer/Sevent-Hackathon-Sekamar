@@ -2,19 +2,39 @@
 
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
-import { Droplets, Home, ListChecks, Sparkles, Trash2, X, Zap } from "lucide-react";
+import { Droplets, ListChecks, SprayCan, Trash2, X, Zap } from "lucide-react";
 import { initials } from "@/lib/format";
 
-/** Minimal geometric Sekamar mark inside a crisp circular badge */
+/** Crisp SK brand mark using /sekamar-logo.png inside a clean circular badge */
 export function Logo({ size = 32 }: { size?: number }) {
-  const iconSize = Math.round(size * 0.48);
   return (
     <span
       style={{ width: size, height: size }}
-      className="icon-badge icon-badge-sage"
+      className="icon-badge icon-badge-sage overflow-hidden p-0"
       aria-hidden="true"
     >
-      <Home size={iconSize} strokeWidth={1.65} />
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src="/sekamar-logo.png"
+        alt="Sekamar"
+        width={size}
+        height={size}
+        className="h-full w-full object-cover"
+      />
+    </span>
+  );
+}
+
+/** Compact inline SK brand emblem (replaces generic AI sparkle star icons) */
+export function BrandMark({ size = 14, className = "" }: { size?: number; className?: string }) {
+  return (
+    <span
+      style={{ width: size, height: size }}
+      className={`inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full ring-1 ring-inset ring-[var(--line)] ${className}`}
+      aria-hidden="true"
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src="/sekamar-logo.png" alt="" width={size} height={size} className="h-full w-full object-cover" />
     </span>
   );
 }
@@ -48,7 +68,7 @@ export function ChoreIcon({ name, size = 15 }: { name: string; size?: number }) 
   if (/sampah/.test(lower)) return <Trash2 size={size} />;
   if (/galon|air/.test(lower)) return <Droplets size={size} />;
   if (/listrik|token|pln/.test(lower)) return <Zap size={size} />;
-  if (/sapu|pel|bersih|mandi|dapur|vakum/.test(lower)) return <Sparkles size={size} />;
+  if (/sapu|pel|bersih|mandi|dapur|vakum/.test(lower)) return <SprayCan size={size} />;
   return <ListChecks size={size} />;
 }
 
