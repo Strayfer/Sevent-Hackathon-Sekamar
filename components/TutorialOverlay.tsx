@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { ChevronLeft, ChevronRight, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, GripHorizontal, X } from "lucide-react";
 import { getA11yServerSnapshot, getA11ySnapshot, subscribeA11y } from "@/lib/a11y";
 import { tr, useLang } from "@/lib/i18n";
 import {
@@ -12,6 +12,7 @@ import {
   getTutorialSnapshot,
   nextTutorialStep,
   prevTutorialStep,
+  skipAbsentOptionalStep,
   skipTutorial,
   subscribeTutorial,
 } from "@/lib/tutorial";
@@ -27,7 +28,6 @@ interface TooltipPlacement {
   left: number;
   top: number;
   width: number;
-  centered: boolean;
 }
 
 const PAD = 6;
@@ -35,8 +35,8 @@ const VIEWPORT_MARGIN = 12;
 const GAP = 14;
 const MAX_TOOLTIP_WIDTH = 384; // max-w-sm
 
-function findVisibleTarget(targetId: string): HTMLElement | null {
-  if (typeof document === "undefined") return null;
+function findVisibleTarget(targetId: string | null | undefined): HTMLElement | null {
+  if (!targetId || typeof document === "undefined") return null;
   const nodes = document.querySelectorAll<HTMLElement>(`[data-tutorial="${targetId}"]`);
   for (const el of nodes) {
     const r = el.getBoundingClientRect();
@@ -60,49 +60,69 @@ function clampRectToViewport(r: DOMRect): RectBox {
   };
 }
 
-function computePlacement(targetRect: RectBox | null, tooltipHeight: number): TooltipPlacement {
+function clampTooltipPos(left: number, top: number, width: number, height: number): TooltipPlacement {
   const vw = window.innerWidth;
   const vh = window.innerHeight;
-  const width = Math.min(MAX_TOOLTIP_WIDTH, vw - VIEWPORT_MARGIN * 2);
-  const h = Math.min(tooltipHeight || 190, vh - VIEWPORT_MARGIN * 2);
-
-  if (!targetRect) {
-    return {
-      left: Math.max(VIEWPORT_MARGIN, Math.round((vw - width) / 2)),
-      top: Math.max(VIEWPORT_MARGIN, Math.round((vh - h) / 2)),
-      width,
-      centered: true,
-    };
-  }
-
-  const spaceBelow = vh - (targetRect.top + targetRect.height) - VIEWPORT_MARGIN;
-  const spaceAbove = targetRect.top - VIEWPORT_MARGIN;
-
-  let top: number;
-  if (spaceBelow >= h + GAP) {
-    top = targetRect.top + targetRect.height + GAP;
-  } else if (spaceAbove >= h + GAP) {
-    top = targetRect.top - h - GAP;
-  } else {
-    top = Math.max(VIEWPORT_MARGIN, Math.min(vh - h - VIEWPORT_MARGIN, vh - h - VIEWPORT_MARGIN));
-  }
-
-  // Align left edge near target center while keeping strictly within viewport margins
-  const targetCenterX = targetRect.left + targetRect.width / 2;
-  const rawLeft = targetCenterX - width / 2;
-  const left = Math.max(VIEWPORT_MARGIN, Math.min(vw - width - VIEWPORT_MARGIN, Math.round(rawLeft)));
-
+  const clampedW = Math.min(width, vw - VIEWPORT_MARGIN * 2);
+  const clampedH = Math.min(height || 180, vh - VIEWPORT_MARGIN * 2);
+  const maxLeft = Math.max(VIEWPORT_MARGIN, vw - clampedW - VIEWPORT_MARGIN);
+  const maxTop = Math.max(VIEWPORT_MARGIN, vh - clampedH - VIEWPORT_MARGIN);
   return {
-    left,
-    top: Math.max(VIEWPORT_MARGIN, Math.min(vh - h - VIEWPORT_MARGIN, Math.round(top))),
-    width,
-    centered: false,
+    left: Math.max(VIEWPORT_MARGIN, Math.min(maxLeft, Math.round(left))),
+    top: Math.max(VIEWPORT_MARGIN, Math.min(maxTop, Math.round(top))),
+    width: clampedW,
   };
 }
 
 /**
- * Global zero-dependency coach-mark overlay with spotlight cutout, auto-flipping tooltip,
- * keyboard focus trap, Esc skip, and reduceMotion support.
+ * Compute default tooltip placement near targetRect without covering the target element.
+ * Tries below -> above -> right -> left -> whichever side has the most breathing room.
+ */
+function computePlacement(targetRect: RectBox | null, tooltipHeight: number): TooltipPlacement {
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const width = Math.min(MAX_TOOLTIP_WIDTH, vw - VIEWPORT_MARGIN * 2);
+  const h = Math.min(tooltipHeight || 185, vh - VIEWPORT_MARGIN * 2);
+
+  if (!targetRect) {
+    return clampTooltipPos((vw - width) / 2, (vh - h) / 2, width, h);
+  }
+
+  const targetCenterX = targetRect.left + targetRect.width / 2;
+  const alignedLeft = targetCenterX - width / 2;
+
+  const spaceBelow = vh - (targetRect.top + targetRect.height) - VIEWPORT_MARGIN;
+  const spaceAbove = targetRect.top - VIEWPORT_MARGIN;
+  const spaceRight = vw - (targetRect.left + targetRect.width) - VIEWPORT_MARGIN;
+  const spaceLeft = targetRect.left - VIEWPORT_MARGIN;
+
+  if (spaceBelow >= h + GAP) {
+    return clampTooltipPos(alignedLeft, targetRect.top + targetRect.height + GAP, width, h);
+  }
+  if (spaceAbove >= h + GAP) {
+    return clampTooltipPos(alignedLeft, targetRect.top - h - GAP, width, h);
+  }
+  if (spaceRight >= width + GAP) {
+    const centeredTop = targetRect.top + targetRect.height / 2 - h / 2;
+    return clampTooltipPos(targetRect.left + targetRect.width + GAP, centeredTop, width, h);
+  }
+  if (spaceLeft >= width + GAP) {
+    const centeredTop = targetRect.top + targetRect.height / 2 - h / 2;
+    return clampTooltipPos(targetRect.left - width - GAP, centeredTop, width, h);
+  }
+
+  // Fallback when target fills most of the viewport: dock to the edge with more clearance
+  if (spaceAbove > spaceBelow) {
+    return clampTooltipPos(alignedLeft, VIEWPORT_MARGIN, width, h);
+  }
+  return clampTooltipPos(alignedLeft, vh - h - VIEWPORT_MARGIN, width, h);
+}
+
+/**
+ * Global zero-dependency coach-mark overlay:
+ * - Strictly non-blocking (pointer-events: none on all spotlight/dim layers; user can type & click underneath)
+ * - Draggable via header grip (pointer capture, viewport clamped, preserved across steps once dragged this session)
+ * - No focus trap or aria-modal; announces steps via aria-live="polite"; Esc always skips
  */
 export default function TutorialOverlay() {
   const lang = useLang();
@@ -114,33 +134,47 @@ export default function TutorialOverlay() {
     left: 12,
     top: 80,
     width: 360,
-    centered: true,
   });
+  const [dragging, setDragging] = useState(false);
 
-  const dialogRef = useRef<HTMLDivElement>(null);
-  const primaryBtnRef = useRef<HTMLButtonElement>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const draggedPosRef = useRef<{ sessionId: number; left: number; top: number } | null>(null);
+  const dragSessionRef = useRef<{ pointerId: number; offsetX: number; offsetY: number } | null>(null);
 
   const step = tutorial.active ? TUTORIAL_STEPS[tutorial.stepIndex] ?? null : null;
   const total = TUTORIAL_STEPS.length;
   const isFirst = tutorial.stepIndex === 0;
   const isLast = tutorial.stepIndex >= total - 1;
 
+  const getUserDraggedPos = useCallback((): { left: number; top: number } | null => {
+    const saved = draggedPosRef.current;
+    if (!saved || saved.sessionId !== tutorial.sessionId) return null;
+    return { left: saved.left, top: saved.top };
+  }, [tutorial.sessionId]);
+
   const measure = useCallback(
-    (shouldScroll: boolean) => {
-      if (!step) return;
+    (shouldScroll: boolean): boolean => {
+      if (!step) return true;
+      const vw = window.innerWidth;
+      const width = Math.min(MAX_TOOLTIP_WIDTH, vw - VIEWPORT_MARGIN * 2);
+      const h = cardRef.current?.getBoundingClientRect().height || 185;
+      const userPos = getUserDraggedPos();
+
       if (!step.target) {
         setTargetRect(null);
-        const h = dialogRef.current?.getBoundingClientRect().height || 180;
-        setPlacement(computePlacement(null, h));
-        return;
+        setPlacement(
+          userPos ? clampTooltipPos(userPos.left, userPos.top, width, h) : computePlacement(null, h),
+        );
+        return true;
       }
 
-      const el = findVisibleTarget(step.target);
+      const el = findVisibleTarget(step.target) ?? findVisibleTarget(step.fallbackTarget);
       if (!el) {
         setTargetRect(null);
-        const h = dialogRef.current?.getBoundingClientRect().height || 180;
-        setPlacement(computePlacement(null, h));
-        return;
+        setPlacement(
+          userPos ? clampTooltipPos(userPos.left, userPos.top, width, h) : computePlacement(null, h),
+        );
+        return false;
       }
 
       if (shouldScroll) {
@@ -157,20 +191,26 @@ export default function TutorialOverlay() {
 
       const rect = clampRectToViewport(el.getBoundingClientRect());
       setTargetRect(rect);
-      const h = dialogRef.current?.getBoundingClientRect().height || 190;
-      setPlacement(computePlacement(rect, h));
+      setPlacement(
+        userPos ? clampTooltipPos(userPos.left, userPos.top, width, h) : computePlacement(rect, h),
+      );
+      return true;
     },
-    [step, a11y.reduceMotion],
+    [step, a11y.reduceMotion, getUserDraggedPos],
   );
 
-  // Recompute spotlight & placement whenever step changes (with short settle timers for tab/view/drawer switches)
+  // Recompute spotlight & placement whenever step changes; auto-skip optional steps whose target isn't mounted
   useEffect(() => {
     if (!tutorial.active || !step) return;
 
     const raf1 = window.requestAnimationFrame(() => measure(true));
     const t1 = window.setTimeout(() => measure(true), 90);
-    const t2 = window.setTimeout(() => measure(false), 280);
-    const tFocus = window.setTimeout(() => primaryBtnRef.current?.focus({ preventScroll: true }), 120);
+    const t2 = window.setTimeout(() => {
+      const found = measure(false);
+      if (!found && step.optional) {
+        skipAbsentOptionalStep(step.id);
+      }
+    }, 240);
 
     const onResizeOrScroll = () => measure(false);
     window.addEventListener("resize", onResizeOrScroll);
@@ -180,13 +220,12 @@ export default function TutorialOverlay() {
       window.cancelAnimationFrame(raf1);
       window.clearTimeout(t1);
       window.clearTimeout(t2);
-      window.clearTimeout(tFocus);
       window.removeEventListener("resize", onResizeOrScroll);
       window.removeEventListener("scroll", onResizeOrScroll, true);
     };
   }, [tutorial.active, tutorial.stepIndex, step, measure]);
 
-  // Esc skips at every step; Tab / Shift+Tab focus trap stays inside tooltip dialog
+  // Esc still skips at every step without trapping focus or intercepting typing
   useEffect(() => {
     if (!tutorial.active) return;
 
@@ -195,29 +234,6 @@ export default function TutorialOverlay() {
         e.preventDefault();
         e.stopPropagation();
         skipTutorial();
-        return;
-      }
-      if (e.key === "Tab" && dialogRef.current) {
-        const focusables = Array.from(
-          dialogRef.current.querySelectorAll<HTMLElement>(
-            'button:not([disabled]), [href], input:not([disabled]), [tabindex]:not([tabindex="-1"])',
-          ),
-        );
-        if (focusables.length === 0) return;
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
-        const activeEl = document.activeElement as HTMLElement | null;
-        if (e.shiftKey) {
-          if (!activeEl || activeEl === first || !dialogRef.current.contains(activeEl)) {
-            e.preventDefault();
-            last.focus();
-          }
-        } else {
-          if (!activeEl || activeEl === last || !dialogRef.current.contains(activeEl)) {
-            e.preventDefault();
-            first.focus();
-          }
-        }
       }
     }
 
@@ -225,21 +241,78 @@ export default function TutorialOverlay() {
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [tutorial.active]);
 
+  function onHeaderPointerDown(e: React.PointerEvent<HTMLDivElement>) {
+    if ((e.target as HTMLElement).closest("button")) return;
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    const rect = cardRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragSessionRef.current = {
+      pointerId: e.pointerId,
+      offsetX: e.clientX - rect.left,
+      offsetY: e.clientY - rect.top,
+    };
+    setDragging(true);
+  }
+
+  function onHeaderPointerMove(e: React.PointerEvent<HTMLDivElement>) {
+    const drag = dragSessionRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const rect = cardRef.current?.getBoundingClientRect();
+    const w = rect?.width || placement.width;
+    const h = rect?.height || 185;
+    const next = clampTooltipPos(e.clientX - drag.offsetX, e.clientY - drag.offsetY, w, h);
+    draggedPosRef.current = { sessionId: tutorial.sessionId, left: next.left, top: next.top };
+    setPlacement(next);
+  }
+
+  function finishDrag(e: React.PointerEvent<HTMLDivElement>) {
+    const drag = dragSessionRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const rect = cardRef.current?.getBoundingClientRect();
+    const w = rect?.width || placement.width;
+    const h = rect?.height || 185;
+    const finalPos = clampTooltipPos(e.clientX - drag.offsetX, e.clientY - drag.offsetY, w, h);
+    draggedPosRef.current = { sessionId: tutorial.sessionId, left: finalPos.left, top: finalPos.top };
+    setPlacement(finalPos);
+    dragSessionRef.current = null;
+    setDragging(false);
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
   if (!tutorial.active || !step || typeof document === "undefined") return null;
 
-  const transitionCls = a11y.reduceMotion ? "" : "transition-all duration-200 ease-out";
+  const transitionCls = a11y.reduceMotion || dragging ? "" : "transition-all duration-200 ease-out";
   const bodyText = tr(lang, step.textId, step.textEn);
+  const stepAnnouncement = tr(
+    lang,
+    `Panduan langkah ${tutorial.stepIndex + 1} dari ${total}: ${bodyText}`,
+    `Tour step ${tutorial.stepIndex + 1} of ${total}: ${bodyText}`,
+  );
 
   return createPortal(
-    <div className="fixed inset-0 z-[70] pointer-events-none" aria-live="polite">
-      {/* Click-blocking transparent layer so clicks outside don't trigger underlying UI during tour */}
-      <div
-        className="fixed inset-0 pointer-events-auto"
-        style={{ background: targetRect ? "transparent" : "rgba(0, 0, 0, 0.6)" }}
-        aria-hidden="true"
-      />
+    <div className="pointer-events-none fixed inset-0 z-[70]">
+      {/* Polite screen-reader step announcement (non-modal, never steals focus) */}
+      <span className="sr-only" aria-live="polite" aria-atomic="true">
+        {stepAnnouncement}
+      </span>
 
-      {/* Spotlight ring with 9999px dark shadow cutout around target element */}
+      {/* Non-blocking dim layer when step has no spotlight target (e.g. Finish step) */}
+      {!targetRect && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0"
+          style={{ background: "rgba(0, 0, 0, 0.52)" }}
+        />
+      )}
+
+      {/* Non-blocking spotlight ring with dark outer shadow cutout */}
       {targetRect && (
         <div
           aria-hidden="true"
@@ -248,19 +321,25 @@ export default function TutorialOverlay() {
             top: `${targetRect.top}px`,
             width: `${targetRect.width}px`,
             height: `${targetRect.height}px`,
-            boxShadow: "0 0 0 9999px rgba(0, 0, 0, 0.6)",
+            boxShadow: "0 0 0 9999px rgba(0, 0, 0, 0.55)",
           }}
-          className={`pointer-events-none fixed rounded-[14px] ring-2 ring-[var(--accent)] ${transitionCls}`}
+          className={`pointer-events-none fixed rounded-[14px] ring-2 ring-[var(--accent)] ${
+            a11y.reduceMotion ? "" : "transition-all duration-200 ease-out"
+          }`}
         />
       )}
 
-      {/* Accessible Coach-Mark Tooltip Dialog */}
+      {/* Draggable, Interactive Coach-Mark Tooltip Card (ONLY element receiving pointer events) */}
       <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label={tr(lang, `Panduan Sekamar langkah ${tutorial.stepIndex + 1} dari ${total}`, `Sekamar Tour step ${tutorial.stepIndex + 1} of ${total}`)}
+        ref={cardRef}
+        role="region"
+        aria-label={tr(
+          lang,
+          `Panduan Sekamar langkah ${tutorial.stepIndex + 1} dari ${total}`,
+          `Sekamar Tour step ${tutorial.stepIndex + 1} of ${total}`,
+        )}
         aria-describedby="tutorial-step-body"
+        data-tutorial-tooltip="true"
         style={{
           left: `${placement.left}px`,
           top: `${placement.top}px`,
@@ -268,22 +347,33 @@ export default function TutorialOverlay() {
         }}
         className={`card pointer-events-auto fixed max-w-sm rounded-2xl p-4 shadow-2xl ${transitionCls}`}
       >
-        {/* Top bar: step count + progress dots + close/skip icon */}
-        <div className="flex items-center justify-between gap-2">
+        {/* Draggable Top Header Grip Bar (buttons excluded) */}
+        <div
+          data-tutorial-drag-handle="true"
+          onPointerDown={onHeaderPointerDown}
+          onPointerMove={onHeaderPointerMove}
+          onPointerUp={finishDrag}
+          onPointerCancel={finishDrag}
+          style={{ touchAction: "none" }}
+          className={`flex select-none items-center justify-between gap-2 ${
+            dragging ? "cursor-grabbing" : "cursor-grab"
+          }`}
+        >
           <div className="flex min-w-0 items-center gap-2">
+            <GripHorizontal size={14} className="shrink-0 text-subtle" aria-hidden="true" />
             <span className="rp shrink-0 rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-semibold text-accent">
               {tutorial.stepIndex + 1} / {total}
             </span>
-            <div className="flex items-center gap-1 overflow-hidden" aria-hidden="true">
+            <div className="flex items-center gap-0.5 overflow-hidden" aria-hidden="true">
               {TUTORIAL_STEPS.map((s, idx) => (
                 <span
                   key={s.id}
                   className={`h-1.5 rounded-full ${
                     idx === tutorial.stepIndex
-                      ? "w-3.5 bg-accent"
+                      ? "w-3 bg-accent"
                       : idx < tutorial.stepIndex
-                        ? "w-1.5 bg-accent/45"
-                        : "w-1.5 bg-line"
+                        ? "w-1 bg-accent/45"
+                        : "w-1 bg-line"
                   }`}
                 />
               ))}
@@ -295,7 +385,7 @@ export default function TutorialOverlay() {
             onClick={skipTutorial}
             aria-label={tr(lang, "Lewati tutorial", "Skip tutorial")}
             title={tr(lang, "Lewati tutorial (Esc)", "Skip tutorial (Esc)")}
-            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-subtle transition-colors hover:bg-surface2 hover:text-fg"
+            className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-subtle transition-colors hover:bg-surface2 hover:text-fg"
           >
             <X size={13} />
           </button>
@@ -328,7 +418,6 @@ export default function TutorialOverlay() {
               </button>
             )}
             <button
-              ref={primaryBtnRef}
               type="button"
               onClick={isLast ? completeTutorial : nextTutorialStep}
               className="btn btn-primary btn-sm h-8 rounded-lg px-3 text-xs"

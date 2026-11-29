@@ -5,15 +5,17 @@ import { createPortal } from "react-dom";
 import { CheckCircle2, CircleAlert, ImageUp, Loader2, Trash2, X } from "lucide-react";
 import { getCurrentAccessToken } from "@/lib/auth";
 import { formatRp } from "@/lib/format";
+import { type Lang, getLang, tr, useLang } from "@/lib/i18n";
 import { compressReceiptImage } from "@/lib/image";
 import type { VerifyReceiptResult } from "@/lib/types";
 
-/** Format a local Indonesian timestamp cleanly for proof lightbox transparency (e.g., "29 Nov 2026, 02.15"). */
-export function formatProofTimestamp(ts: number | string): string {
+/** Format a local timestamp cleanly for proof lightbox transparency. */
+export function formatProofTimestamp(ts: number | string, lang: Lang = getLang()): string {
   const d = new Date(ts);
   if (!Number.isFinite(d.getTime())) return "";
+  const locale = lang === "en" ? "en-GB" : "id-ID";
   try {
-    return new Intl.DateTimeFormat("id-ID", {
+    return new Intl.DateTimeFormat(locale, {
       day: "numeric",
       month: "short",
       year: "numeric",
@@ -21,7 +23,7 @@ export function formatProofTimestamp(ts: number | string): string {
       minute: "2-digit",
     }).format(d);
   } catch {
-    return d.toLocaleString("id-ID");
+    return d.toLocaleString(locale);
   }
 }
 
@@ -77,6 +79,7 @@ export function ProofLightbox({
   aiStatus?: string;
   onClose: () => void;
 }) {
+  const lang = useLang();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -109,7 +112,7 @@ export function ProofLightbox({
             </div>
             {(uploaderName || timestamp) ? (
               <p className="mt-0.5 truncate text-[11.5px] text-white/75">
-                {uploaderName ? `Diunggah oleh ${uploaderName}` : ""}
+                {uploaderName ? tr(lang, `Diunggah oleh ${uploaderName}`, `Uploaded by ${uploaderName}`) : ""}
                 {uploaderName && timestamp ? " · " : ""}
                 {timestamp ?? ""}
               </p>
@@ -119,7 +122,7 @@ export function ProofLightbox({
             {aiStatus && (
               <p className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
                 <CheckCircle2 size={11} />
-                Terverifikasi AI · {aiStatus}
+                {tr(lang, "Terverifikasi AI", "AI Verified")} · {aiStatus}
               </p>
             )}
           </div>
@@ -127,7 +130,7 @@ export function ProofLightbox({
             type="button"
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20"
             onClick={onClose}
-            aria-label="Tutup pratinjau bukti"
+            aria-label={tr(lang, "Tutup pratinjau bukti", "Close proof preview")}
           >
             <X size={16} />
           </button>
@@ -169,6 +172,7 @@ export function ProofUploader({
   onVerifyingChange?: (verifying: boolean) => void;
   id?: string;
 }) {
+  const lang = useLang();
   const [busy, setBusy] = useState(false);
   const [verifying, setVerifying] = useState(false);
   const [err, setErr] = useState("");
@@ -206,9 +210,9 @@ export function ProofUploader({
     <div className="rounded-xl border border-line bg-surface2 p-3">
       <div className="flex items-center justify-between gap-2">
         <label htmlFor={id} className="text-xs font-medium text-muted">
-          Bukti Foto / Struk{" "}
+          {tr(lang, "Bukti Foto / Struk", "Receipt / Proof Photo")}{" "}
           <span className={required ? "font-semibold text-warn" : "text-subtle"}>
-            ({required ? "Wajib" : "Opsional"})
+            ({required ? tr(lang, "Wajib", "Required") : tr(lang, "Opsional", "Optional")})
           </span>
         </label>
         {value && (
@@ -218,7 +222,7 @@ export function ProofUploader({
             onClick={handleClear}
           >
             <Trash2 size={12} />
-            Hapus
+            {tr(lang, "Hapus", "Remove")}
           </button>
         )}
       </div>
@@ -241,14 +245,14 @@ export function ProofUploader({
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={value}
-            alt="Pratinjau bukti transaksi"
+            alt={tr(lang, "Pratinjau bukti transaksi", "Transaction proof preview")}
             className="h-14 w-14 shrink-0 rounded-lg border border-line bg-white object-cover"
           />
           <div className="min-w-0 flex-1">
             {verifying ? (
               <p className="flex items-center gap-1.5 text-[12px] font-medium text-accent">
                 <Loader2 size={13} className="animate-spin shrink-0" />
-                Memeriksa bukti dengan AI...
+                {tr(lang, "Memeriksa bukti dengan AI...", "Verifying proof with AI...")}
               </p>
             ) : ocrResult ? (
               ocrResult.fallback ? (
@@ -257,18 +261,21 @@ export function ProofUploader({
                 <div className="flex flex-col gap-1">
                   <span className="inline-flex w-fit items-center gap-1 rounded-full bg-ok-soft px-2 py-0.5 text-[11px] font-medium text-ok">
                     <CheckCircle2 size={12} />
-                    Terverifikasi AI{ocrResult.amount ? ` · ${formatRp(ocrResult.amount)}` : ""}
+                    {tr(lang, "Terverifikasi AI", "AI Verified")}
+                    {ocrResult.amount ? ` · ${formatRp(ocrResult.amount)}` : ""}
                   </span>
                   {ocrResult.merchant && <p className="truncate text-[11px] text-subtle">{ocrResult.merchant}</p>}
                 </div>
               ) : (
                 <p className="flex items-start gap-1.5 text-[11.5px] font-medium text-bad">
                   <CircleAlert size={13} className="mt-0.5 shrink-0" />
-                  <span>Foto tidak terbaca sebagai struk / bukti QRIS</span>
+                  <span>{tr(lang, "Foto tidak terbaca sebagai struk / bukti QRIS", "Photo not recognized as a valid receipt / QRIS")}</span>
                 </p>
               )
             ) : (
-              <p className="text-[12.5px] font-medium text-fg">Foto bukti siap disimpan</p>
+              <p className="text-[12.5px] font-medium text-fg">
+                {tr(lang, "Foto bukti siap disimpan", "Receipt photo ready to save")}
+              </p>
             )}
 
             <button
@@ -277,7 +284,7 @@ export function ProofUploader({
               onClick={() => inputRef.current?.click()}
               disabled={busy || verifying}
             >
-              Ganti foto
+              {tr(lang, "Ganti foto", "Change photo")}
             </button>
           </div>
         </div>
@@ -289,14 +296,16 @@ export function ProofUploader({
           onClick={() => inputRef.current?.click()}
         >
           {busy ? <Loader2 size={14} className="animate-spin" /> : <ImageUp size={14} />}
-          {busy ? "Memproses foto..." : "Pilih Foto Struk / QRIS"}
+          {busy
+            ? tr(lang, "Memproses foto...", "Processing photo...")
+            : tr(lang, "Pilih Foto Struk / QRIS", "Choose Receipt / QRIS Photo")}
         </button>
       )}
 
       {required && !value && (
         <p className="mt-2 flex items-center gap-1.5 text-[11.5px] text-warn">
           <CircleAlert size={13} className="shrink-0" />
-          Wajib lampirkan foto struk / QRIS
+          {tr(lang, "Wajib lampirkan foto struk / QRIS", "Receipt / QRIS photo required")}
         </p>
       )}
 

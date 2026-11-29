@@ -1,9 +1,13 @@
 export type TutorialScreen = "setup" | "ai";
 export type TutorialSetupTab = "tugas" | "umum" | "penghuni" | "budget";
+export type TutorialDirection = "next" | "prev";
 
 export interface TutorialStep {
   id: string;
   target: string | null;
+  fallbackTarget?: string;
+  optional?: boolean;
+  requiresPreview?: boolean;
   screen: TutorialScreen;
   setupTab?: TutorialSetupTab;
   setupMode?: "ai" | "manual";
@@ -18,31 +22,47 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
   {
     id: "setup-ai-box",
     target: "setup-ai-box",
+    optional: true,
     screen: "setup",
     setupTab: "tugas",
     setupMode: "ai",
     textId:
       "Jelaskan rencana kamarmu di sini. AI memahami bahasa sehari-hari. Variabel yang dikenali: nama tugas; jenis giliran (Piket Bergilir = selama N hari, Tugas Rutin = tiap N hari, Giliran Beli = saat habis); siapa mulai duluan (sebut nama, jika tidak giliran awal dibagi rata); nominal (20rb/100rb/1,5jt — kosong = estimasi wajar); budget bulanan; dan wajib bukti struk.",
     textEn:
-      "Describe your room plan here. The AI understands everyday language: task names; turn type (Rotating Shift = for N days, Routine Task = every N days, Purchase Turn = when out); who starts first (name someone, otherwise turns are split evenly); amounts (20rb/100rb/1.5jt — blank = reasonable estimate); monthly budget; and receipt proof requirement.",
+      "Describe your room plan here. The AI understands everyday language: task names; turn type (Rotating Shift = for N days, Recurring Task = every N days, Purchase Turn = when out); who starts first (name someone, otherwise turns are split evenly); amounts (20k/100k/1.5m — blank = reasonable estimate); monthly budget; and receipt proof requirement.",
   },
   {
-    id: "setup-examples",
-    target: "setup-examples",
+    id: "setup-ai-input",
+    target: "setup-ai-input",
+    optional: true,
     screen: "setup",
     setupTab: "tugas",
     setupMode: "ai",
-    textId: "Ketuk contoh untuk mulai, atau tulis sendiri. Bisa revisi setelahnya, misalnya 'galonnya 25rb'.",
-    textEn: "Tap an example to get started, or write your own. You can revise afterward, e.g. 'make the water 25rb'.",
+    textId:
+      "Tulis rencanamu sendiri di sini, misalnya 'Buang sampah piket 2 hari, beli galon 20rb'. Tekan Enter untuk kirim.",
+    textEn:
+      "Write your own plan here, e.g. 'Take out trash every 2 days, buy water 20k'. Press Enter.",
+  },
+  {
+    id: "setup-preview",
+    target: "setup-preview",
+    optional: true,
+    requiresPreview: true,
+    screen: "setup",
+    setupTab: "tugas",
+    setupMode: "ai",
+    textId: "Pratinjau jadwal & giliran. Periksa urutan dan biaya sebelum diterapkan.",
+    textEn: "Schedule & rotation preview. Review the turn order and costs before applying.",
   },
   {
     id: "setup-mode-switch",
     target: "setup-mode-switch",
+    optional: true,
     screen: "setup",
     setupTab: "tugas",
-    setupMode: "ai",
-    textId: "Pratinjau menampilkan urutan giliran dan biaya. Terapkan ke Kamar, atau Ubah di Manual untuk penyuntingan rinci.",
-    textEn: "The preview shows rotation order and costs. Apply to Room, or switch to Manual for detailed editing.",
+    setupMode: "manual",
+    textId: "Mode Manual: sunting nama, mode, durasi, urutan giliran, dan biaya sendiri.",
+    textEn: "Manual Mode: edit task names, rotation mode, duration, turn order, and costs yourself.",
   },
   {
     id: "tab-umum",
@@ -57,8 +77,18 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     target: "umum-reminder",
     screen: "setup",
     setupTab: "umum",
-    textId: "Jam pengingat harian (bawaan 07:00) dan aturan wajib bukti transaksi diatur di sini.",
-    textEn: "Daily reminder time (default 07:00) and transaction proof rules are configured here.",
+    textId: "Jam pengingat harian (bawaan 07:00) diatur di sini sebagai acuan jadwal piket.",
+    textEn: "Daily reminder time (default 07:00) is configured here for rotating shift schedules.",
+  },
+  {
+    id: "umum-proof",
+    target: "umum-proof",
+    screen: "setup",
+    setupTab: "umum",
+    textId:
+      "Wajib bukti transaksi: semua penghuni, termasuk admin, harus mengunggah struk/QRIS valid untuk tugas berbayar.",
+    textEn:
+      "Require transaction proof: all roommates, including admins, must upload a valid receipt/QRIS for paid tasks.",
   },
   {
     id: "tab-penghuni",
@@ -102,17 +132,34 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     textId:
       "Catat lewat chat: 'Beli galon 20rb', 'sapu selesai', 'pulang kampung'. Lampirkan struk bila kamar mewajibkan bukti.",
     textEn:
-      "Log via chat: 'Beli galon 20rb', 'sapu selesai', 'pulang kampung'. Attach a receipt if your room requires proof.",
+      "Log via chat: 'Bought water 20k', 'sweeping done', 'away for weekend'. Attach a receipt if your room requires proof.",
   },
   {
-    id: "sitrep-card",
-    target: "sitrep-card",
+    id: "sitrep-personal",
+    target: "sitrep-personal",
     screen: "ai",
     mobileDrawer: false,
-    textId:
-      "Pengingat harian mengikuti jam yang kamu atur. Kartu Sitrep merangkum giliranmu dan giliran teman sekamar setiap kamar dibuka.",
-    textEn:
-      "Daily reminders follow your configured time. The Sitrep card summarizes your turns and roommates' turns whenever you open the room.",
+    textId: "Bagian atas kartu ini adalah giliranmu: tugas yang menjadi tanggung jawabmu hari ini.",
+    textEn: "The top section of this card shows your turns: tasks you are responsible for today.",
+  },
+  {
+    id: "proof-upload",
+    target: "proof-upload",
+    fallbackTarget: "chat-clip",
+    optional: true,
+    screen: "ai",
+    mobileDrawer: false,
+    textId: "Tugas berbayar meminta bukti. Lampirkan lewat tombol ini atau ikon klip di kolom chat.",
+    textEn: "Paid tasks require proof. Attach a receipt via this button or the paperclip icon in the chat bar.",
+  },
+  {
+    id: "sitrep-roommates",
+    target: "sitrep-roommates",
+    optional: true,
+    screen: "ai",
+    mobileDrawer: false,
+    textId: "Bagian bawah adalah giliran teman sekamar. Kamu bisa mengingatkan mereka lewat WA.",
+    textEn: "The bottom section shows your roommates' turns. You can remind them via WhatsApp.",
   },
   {
     id: "nav-giliran",
@@ -160,9 +207,20 @@ export interface TutorialSnapshot {
   active: boolean;
   stepIndex: number;
   userId: string | null;
+  sessionId: number;
+  direction: TutorialDirection;
+  hasPreview: boolean;
 }
 
-const SERVER_SNAPSHOT: TutorialSnapshot = { active: false, stepIndex: 0, userId: null };
+const SERVER_SNAPSHOT: TutorialSnapshot = {
+  active: false,
+  stepIndex: 0,
+  userId: null,
+  sessionId: 0,
+  direction: "next",
+  hasPreview: false,
+};
+
 let snapshot: TutorialSnapshot = SERVER_SNAPSHOT;
 const listeners = new Set<() => void>();
 
@@ -217,43 +275,117 @@ export function getTutorialServerSnapshot(): TutorialSnapshot {
 }
 
 export function startTutorial(userId: string | null = null): void {
-  snapshot = { active: true, stepIndex: 0, userId };
+  snapshot = {
+    active: true,
+    stepIndex: 0,
+    userId,
+    sessionId: snapshot.sessionId + 1,
+    direction: "next",
+    hasPreview: snapshot.hasPreview,
+  };
   emit();
+}
+
+function findNextStepIndex(fromIndex: number, direction: TutorialDirection, hasPreview: boolean): number | null {
+  const delta = direction === "next" ? 1 : -1;
+  let idx = fromIndex + delta;
+  while (idx >= 0 && idx < TUTORIAL_STEPS.length) {
+    const candidate = TUTORIAL_STEPS[idx];
+    if (candidate.requiresPreview && !hasPreview) {
+      idx += delta;
+      continue;
+    }
+    return idx;
+  }
+  return null;
 }
 
 export function nextTutorialStep(): void {
   if (!snapshot.active) return;
-  if (snapshot.stepIndex >= TUTORIAL_STEPS.length - 1) {
+  const nextIdx = findNextStepIndex(snapshot.stepIndex, "next", snapshot.hasPreview);
+  if (nextIdx === null) {
     completeTutorial();
     return;
   }
-  snapshot = { ...snapshot, stepIndex: snapshot.stepIndex + 1 };
+  snapshot = { ...snapshot, stepIndex: nextIdx, direction: "next" };
   emit();
 }
 
 export function prevTutorialStep(): void {
-  if (!snapshot.active || snapshot.stepIndex <= 0) return;
-  snapshot = { ...snapshot, stepIndex: snapshot.stepIndex - 1 };
+  if (!snapshot.active) return;
+  const prevIdx = findNextStepIndex(snapshot.stepIndex, "prev", snapshot.hasPreview);
+  if (prevIdx === null) return;
+  snapshot = { ...snapshot, stepIndex: prevIdx, direction: "prev" };
   emit();
+}
+
+/** Auto-advance to the setup-preview step when Mode AI preview becomes ready during early setup steps. */
+export function setTutorialPreviewReady(ready: boolean): void {
+  const wasReady = snapshot.hasPreview;
+  if (wasReady === ready && !ready) return;
+
+  let nextIndex = snapshot.stepIndex;
+  if (ready && !wasReady && snapshot.active) {
+    const curStep = TUTORIAL_STEPS[snapshot.stepIndex];
+    const previewIdx = TUTORIAL_STEPS.findIndex((s) => s.id === "setup-preview");
+    if (
+      previewIdx >= 0 &&
+      curStep &&
+      (curStep.id === "setup-ai-box" || curStep.id === "setup-ai-input")
+    ) {
+      nextIndex = previewIdx;
+    }
+  }
+
+  snapshot = {
+    ...snapshot,
+    hasPreview: ready,
+    stepIndex: nextIndex,
+    direction: "next",
+  };
+  emit();
+}
+
+/** Skip an optional step whose DOM target is not currently mounted, continuing in the active travel direction. */
+export function skipAbsentOptionalStep(expectedStepId: string): void {
+  if (!snapshot.active) return;
+  const cur = TUTORIAL_STEPS[snapshot.stepIndex];
+  if (!cur || cur.id !== expectedStepId || !cur.optional) return;
+
+  const nextIdx = findNextStepIndex(snapshot.stepIndex, snapshot.direction, snapshot.hasPreview);
+  if (nextIdx !== null) {
+    snapshot = { ...snapshot, stepIndex: nextIdx };
+    emit();
+    return;
+  }
+  if (snapshot.direction === "prev") {
+    const forwardIdx = findNextStepIndex(snapshot.stepIndex, "next", snapshot.hasPreview);
+    if (forwardIdx !== null) {
+      snapshot = { ...snapshot, stepIndex: forwardIdx, direction: "next" };
+      emit();
+      return;
+    }
+  }
+  completeTutorial();
 }
 
 export function skipTutorial(): void {
   if (!snapshot.active) return;
   markTutorialDone(snapshot.userId);
-  snapshot = { active: false, stepIndex: 0, userId: snapshot.userId };
+  snapshot = { ...snapshot, active: false, stepIndex: 0 };
   emit();
 }
 
 export function completeTutorial(): void {
   if (!snapshot.active) return;
   markTutorialDone(snapshot.userId);
-  snapshot = { active: false, stepIndex: 0, userId: snapshot.userId };
+  snapshot = { ...snapshot, active: false, stepIndex: 0 };
   emit();
 }
 
 export function closeTutorialWithoutComplete(): void {
   if (!snapshot.active) return;
-  snapshot = { active: false, stepIndex: 0, userId: snapshot.userId };
+  snapshot = { ...snapshot, active: false, stepIndex: 0 };
   emit();
 }
 

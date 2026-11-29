@@ -1,5 +1,6 @@
 import { CATEGORIES, budgetSnapshot, categoryTotals, currentMonthExpenses } from "./budget";
 import { formatRp } from "./format";
+import { type Lang, categoryLabel, getLang, tr } from "./i18nCore";
 import { memberChartHex, memberNameColorClass } from "./memberColors";
 import {
   addLocalDays,
@@ -13,6 +14,7 @@ import type { AppState, Chore, Expense } from "./types";
 /* ---------- WIB (Asia/Jakarta) Timezone Helpers ---------- */
 
 const MONTHS_SHORT_ID = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+const MONTHS_SHORT_EN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 export type AnalyticsPeriod = "this_month" | "last_3_months" | "all_time";
 
@@ -97,8 +99,14 @@ function allocatePercentages(values: number[]): number[] {
   return out;
 }
 
-export function formatMonthShortLabel(year: number, month1To12: number, currentYear: number): string {
-  const m = MONTHS_SHORT_ID[month1To12 - 1] ?? String(month1To12);
+export function formatMonthShortLabel(
+  year: number,
+  month1To12: number,
+  currentYear: number,
+  lang: Lang = getLang(),
+): string {
+  const arr = lang === "en" ? MONTHS_SHORT_EN : MONTHS_SHORT_ID;
+  const m = arr[month1To12 - 1] ?? String(month1To12);
   return year === currentYear ? m : `${m} ${String(year).slice(-2)}`;
 }
 
@@ -123,12 +131,16 @@ function isInPeriod(ts: number, period: AnalyticsPeriod, nowWib: WibDateParts): 
  * Deterministic 1–2 sentence Indonesian budget summary shared between
  * the Budget & Analytics modal (Tab A) and the chat budget_chart card.
  */
-export function buildBudgetInsight(state: AppState, nowMs: number = Date.now()): string {
+export function buildBudgetInsight(state: AppState, nowMs: number = Date.now(), lang: Lang = getLang()): string {
   const bSnap = budgetSnapshot(state.expenses, state.room.budget, nowMs);
   const paidEntries = currentMonthExpenses(state.expenses, nowMs).filter((e) => e.amount > 0);
 
   if (bSnap.total <= 0) {
-    return "**Belum ada pengeluaran tercatat bulan ini.** Setelah ada tugas berbayar atau catatan pengeluaran yang selesai, grafik per kategori dan per penghuni akan terisi otomatis di sini.";
+    return tr(
+      lang,
+      "**Belum ada pengeluaran tercatat bulan ini.** Setelah ada tugas berbayar atau catatan pengeluaran yang selesai, grafik per kategori dan per penghuni akan terisi otomatis di sini.",
+      "**No expenses recorded this month yet.** Once paid tasks or expenses are logged, the category and member breakdown will appear here automatically.",
+    );
   }
 
   const catTotals = categoryTotals(state.expenses, nowMs);
@@ -142,25 +154,50 @@ export function buildBudgetInsight(state: AppState, nowMs: number = Date.now()):
   }
   const topMemberEntry = Array.from(byMember.entries()).sort((a, b) => b[1] - a[1])[0];
   const topMemberName = topMemberEntry
-    ? (state.members.find((m) => m.id === topMemberEntry[0])?.name ?? "Penghuni")
+    ? (state.members.find((m) => m.id === topMemberEntry[0])?.name ?? tr(lang, "Penghuni", "Roommate"))
     : null;
 
   const topCatPct = topCat ? Math.round((topCat.amt / bSnap.total) * 100) : 0;
+  const topCatDisplay = topCat ? categoryLabel(topCat.cat, lang) : "";
   const firstSentence = topCat
-    ? `Pengeluaran terbesar **bulan ini** berasal dari kategori **${topCat.cat}** (**${formatRp(topCat.amt)}**, ${topCatPct}%)${
-        topMemberName && topMemberEntry
-          ? `, dengan kontributor terbesar **${topMemberName}** (**${formatRp(topMemberEntry[1])}**).`
-          : "."
-      }`
-    : `Total pengeluaran tercatat **bulan ini** sebesar **${formatRp(bSnap.total)}**.`;
+    ? tr(
+        lang,
+        `Pengeluaran terbesar **bulan ini** berasal dari kategori **${topCatDisplay}** (**${formatRp(topCat.amt)}**, ${topCatPct}%)${
+          topMemberName && topMemberEntry
+            ? `, dengan kontributor terbesar **${topMemberName}** (**${formatRp(topMemberEntry[1])}**).`
+            : "."
+        }`,
+        `The largest spending **this month** came from **${topCatDisplay}** (**${formatRp(topCat.amt)}**, ${topCatPct}%)${
+          topMemberName && topMemberEntry
+            ? `, with **${topMemberName}** contributing the most (**${formatRp(topMemberEntry[1])}**).`
+            : "."
+        }`,
+      )
+    : tr(
+        lang,
+        `Total pengeluaran tercatat **bulan ini** sebesar **${formatRp(bSnap.total)}**.`,
+        `Total recorded spending **this month** is **${formatRp(bSnap.total)}**.`,
+      );
 
   const target = state.room.budget > 0 ? state.room.budget : 0;
   const secondSentence =
     target > 0
       ? bSnap.total > target
-        ? `Total terpakai **${formatRp(bSnap.total)}** dari batas **${formatRp(target)}** (**lewat ${formatRp(bSnap.total - target)}**).`
-        : `Total terpakai **${formatRp(bSnap.total)}** dari batas **${formatRp(target)}** (${bSnap.pct}%, sisa **${formatRp(target - bSnap.total)}**).`
-      : `Total pengeluaran tercatat **bulan ini** adalah **${formatRp(bSnap.total)}**.`;
+        ? tr(
+            lang,
+            `Total terpakai **${formatRp(bSnap.total)}** dari batas **${formatRp(target)}** (**lewat ${formatRp(bSnap.total - target)}**).`,
+            `Total spent **${formatRp(bSnap.total)}** of **${formatRp(target)}** (**over by ${formatRp(bSnap.total - target)}**).`,
+          )
+        : tr(
+            lang,
+            `Total terpakai **${formatRp(bSnap.total)}** dari batas **${formatRp(target)}** (${bSnap.pct}%, sisa **${formatRp(target - bSnap.total)}**).`,
+            `Total spent **${formatRp(bSnap.total)}** of **${formatRp(target)}** (${bSnap.pct}%, **${formatRp(target - bSnap.total)}** left).`,
+          )
+      : tr(
+          lang,
+          `Total pengeluaran tercatat **bulan ini** adalah **${formatRp(bSnap.total)}**.`,
+          `Total recorded spending **this month** is **${formatRp(bSnap.total)}**.`,
+        );
 
   return `${firstSentence} ${secondSentence}`;
 }
@@ -277,6 +314,7 @@ export function computeConsumptionAnalytics(
   state: AppState,
   nowMs: number = Date.now(),
   period: AnalyticsPeriod = "this_month",
+  lang: Lang = getLang(),
 ): ConsumptionAnalytics {
   const nowWib = getWibDateParts(nowMs);
   const prevShifted = shiftMonth(nowWib.year, nowWib.month, -1);
@@ -365,7 +403,7 @@ export function computeConsumptionAnalytics(
     const matching = allPurchases.filter((e) => getWibDateParts(e.createdAt).monthKey === key);
     monthlyTrend.push({
       monthKey: key,
-      label: formatMonthShortLabel(year, month, nowWib.year),
+      label: formatMonthShortLabel(year, month, nowWib.year, lang),
       spend: matching.reduce((sum, e) => sum + e.amount, 0),
       count: matching.length,
     });
@@ -374,8 +412,8 @@ export function computeConsumptionAnalytics(
   const hasComparison = prevMonthCount > 0;
   const previousMonthComparison: PreviousMonthComparison = {
     hasComparison,
-    currentMonthLabel: formatMonthShortLabel(nowWib.year, nowWib.month, nowWib.year),
-    prevMonthLabel: formatMonthShortLabel(prevShifted.year, prevShifted.month, nowWib.year),
+    currentMonthLabel: formatMonthShortLabel(nowWib.year, nowWib.month, nowWib.year, lang),
+    prevMonthLabel: formatMonthShortLabel(prevShifted.year, prevShifted.month, nowWib.year, lang),
     currentMonthSpend,
     prevMonthSpend,
     currentMonthCount,
@@ -384,46 +422,78 @@ export function computeConsumptionAnalytics(
     deltaPct: hasComparison && prevMonthSpend > 0 ? Math.round(((currentMonthSpend - prevMonthSpend) / prevMonthSpend) * 100) : null,
   };
 
-  // Strictly data-backed Indonesian insights (never fabricated)
+  // Strictly data-backed insights (never fabricated)
   const insights: string[] = [];
   if (purchaseCount > 0 && activeCategories.length > 0) {
     const topSpend = activeCategories[0];
+    const topSpendName = (lang === "en" ? topSpend.label : topSpend.idLabel).toLowerCase();
     const periodNoun =
-      period === "this_month" ? "bulan ini" : period === "last_3_months" ? "3 bulan terakhir" : "selama ini";
+      period === "this_month"
+        ? tr(lang, "bulan ini", "this month")
+        : period === "last_3_months"
+          ? tr(lang, "3 bulan terakhir", "over the last 3 months")
+          : tr(lang, "selama ini", "all time");
     insights.push(
-      `Pengeluaran ${topSpend.idLabel.toLowerCase()} merupakan pengeluaran terbesar ${periodNoun} (${formatRp(topSpend.spend)}, ${topSpend.spendPct}% dari total belanja).`,
+      tr(
+        lang,
+        `Pengeluaran ${topSpendName} merupakan pengeluaran terbesar ${periodNoun} (${formatRp(topSpend.spend)}, ${topSpend.spendPct}% dari total belanja).`,
+        `${topSpend.label} is the highest spend ${periodNoun} (${formatRp(topSpend.spend)}, ${topSpend.spendPct}% of total purchases).`,
+      ),
     );
 
     const topFreq = [...activeCategories].sort((a, b) => b.count - a.count || b.spend - a.spend)[0];
     if (topFreq && topFreq.count >= 2 && (topFreq.id !== topSpend.id || activeCategories.length === 1)) {
+      const topFreqName = (lang === "en" ? topFreq.label : topFreq.idLabel).toLowerCase();
       insights.push(
-        `Pembelian ${topFreq.idLabel.toLowerCase()} paling sering tercatat (${topFreq.count} transaksi ${periodNoun}).`,
+        tr(
+          lang,
+          `Pembelian ${topFreqName} paling sering tercatat (${topFreq.count} transaksi ${periodNoun}).`,
+          `${topFreq.label} was purchased most frequently (${topFreq.count} purchases ${periodNoun}).`,
+        ),
       );
     }
 
     if (hasComparison) {
-      // Highlight most notable category shift if both months have data
       const shiftedCats = categories
         .filter((c) => c.prevMonthSpend > 0 && c.currentMonthSpend > 0 && c.deltaPct !== null && Math.abs(c.deltaPct) >= 10)
         .sort((a, b) => Math.abs(b.deltaSpend ?? 0) - Math.abs(a.deltaSpend ?? 0));
 
       if (shiftedCats.length > 0) {
         const biggest = shiftedCats[0];
-        const dir = (biggest.deltaSpend ?? 0) > 0 ? "meningkat" : "menurun";
+        const dirId = (biggest.deltaSpend ?? 0) > 0 ? "meningkat" : "menurun";
+        const dirEn = (biggest.deltaSpend ?? 0) > 0 ? "increased" : "decreased";
         insights.push(
-          `Pembelian ${biggest.idLabel.toLowerCase()} ${dir} ${Math.abs(biggest.deltaPct ?? 0)}% dibandingkan bulan sebelumnya.`,
+          tr(
+            lang,
+            `Pembelian ${biggest.idLabel.toLowerCase()} ${dirId} ${Math.abs(biggest.deltaPct ?? 0)}% dibandingkan bulan sebelumnya.`,
+            `${biggest.label} spending ${dirEn} by ${Math.abs(biggest.deltaPct ?? 0)}% compared to last month.`,
+          ),
         );
       } else if (previousMonthComparison.deltaPct !== null) {
         if (previousMonthComparison.deltaSpend > 0) {
           insights.push(
-            `Total belanja bulan ini meningkat ${Math.abs(previousMonthComparison.deltaPct)}% dibandingkan bulan sebelumnya (${formatRp(prevMonthSpend)}).`,
+            tr(
+              lang,
+              `Total belanja bulan ini meningkat ${Math.abs(previousMonthComparison.deltaPct)}% dibandingkan bulan sebelumnya (${formatRp(prevMonthSpend)}).`,
+              `Total spending this month increased ${Math.abs(previousMonthComparison.deltaPct)}% compared to last month (${formatRp(prevMonthSpend)}).`,
+            ),
           );
         } else if (previousMonthComparison.deltaSpend < 0) {
           insights.push(
-            `Total belanja bulan ini menurun ${Math.abs(previousMonthComparison.deltaPct)}% dibandingkan bulan sebelumnya (${formatRp(prevMonthSpend)}).`,
+            tr(
+              lang,
+              `Total belanja bulan ini menurun ${Math.abs(previousMonthComparison.deltaPct)}% dibandingkan bulan sebelumnya (${formatRp(prevMonthSpend)}).`,
+              `Total spending this month decreased ${Math.abs(previousMonthComparison.deltaPct)}% compared to last month (${formatRp(prevMonthSpend)}).`,
+            ),
           );
         } else {
-          insights.push("Total belanja bulan ini sama persis dengan bulan sebelumnya.");
+          insights.push(
+            tr(
+              lang,
+              "Total belanja bulan ini sama persis dengan bulan sebelumnya.",
+              "Total spending this month matches last month exactly.",
+            ),
+          );
         }
       }
     }
@@ -540,6 +610,7 @@ export function computeWorkloadAnalytics(
   state: AppState,
   nowMs: number = Date.now(),
   period: AnalyticsPeriod = "this_month",
+  lang: Lang = getLang(),
 ): WorkloadAnalytics {
   const nowWib = getWibDateParts(nowMs);
   const wibTodayDate = parseLocalDateStr(nowWib.dateStr) ?? new Date(nowMs);
@@ -580,7 +651,7 @@ export function computeWorkloadAnalytics(
       unassignedTasks.push({
         choreId: chore.id,
         choreName: chore.name,
-        reason: "Belum ada penghuni yang ditugaskan",
+        reason: tr(lang, "Belum ada penghuni yang ditugaskan", "No roommate assigned yet"),
       });
       continue;
     }
@@ -590,7 +661,11 @@ export function computeWorkloadAnalytics(
       unassignedTasks.push({
         choreId: chore.id,
         choreName: chore.name,
-        reason: `Penanggung jawab (${member.name}) sedang pergi`,
+        reason: tr(
+          lang,
+          `Penanggung jawab (${member.name}) sedang pergi`,
+          `Assigned roommate (${member.name}) is away`,
+        ),
       });
       continue;
     }
@@ -661,12 +736,13 @@ export function computeWorkloadAnalytics(
       }).length;
       const startParsed = parseLocalDateStr(startDate);
       const endParsed = parseLocalDateStr(endDate);
+      const monthsArr = lang === "en" ? MONTHS_SHORT_EN : MONTHS_SHORT_ID;
       const label =
         w === 0
-          ? "7 hr ini"
+          ? tr(lang, "7 hr ini", "Last 7d")
           : startParsed && endParsed
-            ? `${startParsed.getDate()}-${endParsed.getDate()} ${MONTHS_SHORT_ID[endParsed.getMonth()]}`
-            : `${w + 1} mgg lalu`;
+            ? `${startParsed.getDate()}-${endParsed.getDate()} ${monthsArr[endParsed.getMonth()]}`
+            : tr(lang, `${w + 1} mgg lalu`, `${w + 1}w ago`);
       completionTrend.push({ key: `${startDate}_${endDate}`, label, completed: count });
     }
   } else {
@@ -677,19 +753,27 @@ export function computeWorkloadAnalytics(
       const count = allCompletions.filter((e) => getWibDateParts(e.createdAt).monthKey === key).length;
       completionTrend.push({
         key,
-        label: formatMonthShortLabel(year, month, nowWib.year),
+        label: formatMonthShortLabel(year, month, nowWib.year, lang),
         completed: count,
       });
     }
   }
 
-  // 5. Short factual Indonesian insights (strictly descriptive — zero arbitrary fairness scores)
+  // 5. Short factual insights (strictly descriptive — zero arbitrary fairness scores)
   const insights: string[] = [];
   if (totalAssigned > 0) {
     const periodNoun =
-      period === "this_month" ? "bulan ini" : period === "last_3_months" ? "3 bulan terakhir" : "selama ini";
+      period === "this_month"
+        ? tr(lang, "bulan ini", "this month")
+        : period === "last_3_months"
+          ? tr(lang, "3 bulan terakhir", "the last 3 months")
+          : tr(lang, "selama ini", "all time");
     insights.push(
-      `Sebanyak ${totalCompleted} dari ${totalAssigned} penugasan tercatat (${householdCompletionRate}%) telah diselesaikan pada ${periodNoun}.`,
+      tr(
+        lang,
+        `Sebanyak ${totalCompleted} dari ${totalAssigned} penugasan tercatat (${householdCompletionRate}%) telah diselesaikan pada ${periodNoun}.`,
+        `${totalCompleted} of ${totalAssigned} recorded assignments (${householdCompletionRate}%) were completed in ${periodNoun}.`,
+      ),
     );
 
     const activeWithLoad = members.filter((m) => m.assigned > 0);
@@ -698,20 +782,38 @@ export function computeWorkloadAnalytics(
       const lowest = activeWithLoad[activeWithLoad.length - 1];
       if (highest.assigned > lowest.assigned) {
         insights.push(
-          `${highest.memberName} memegang porsi penugasan terbesar (${highest.shareOfHouseholdPct}% · ${highest.assigned} tugas), sedangkan ${lowest.memberName} memegang ${lowest.shareOfHouseholdPct}% (${lowest.assigned} tugas).`,
+          tr(
+            lang,
+            `${highest.memberName} memegang porsi penugasan terbesar (${highest.shareOfHouseholdPct}% · ${highest.assigned} tugas), sedangkan ${lowest.memberName} memegang ${lowest.shareOfHouseholdPct}% (${lowest.assigned} tugas).`,
+            `${highest.memberName} holds the largest share (${highest.shareOfHouseholdPct}% · ${highest.assigned} tasks), while ${lowest.memberName} holds ${lowest.shareOfHouseholdPct}% (${lowest.assigned} tasks).`,
+          ),
         );
       } else {
-        insights.push("Distribusi jumlah penugasan tercatat saat ini merata antar penghuni aktif.");
+        insights.push(
+          tr(
+            lang,
+            "Distribusi jumlah penugasan tercatat saat ini merata antar penghuni aktif.",
+            "Recorded task assignments are currently evenly distributed among active roommates.",
+          ),
+        );
       }
     } else if (activeWithLoad.length === 1) {
       insights.push(
-        `Seluruh ${activeWithLoad[0].assigned} penugasan tercatat saat ini berada pada ${activeWithLoad[0].memberName}.`,
+        tr(
+          lang,
+          `Seluruh ${activeWithLoad[0].assigned} penugasan tercatat saat ini berada pada ${activeWithLoad[0].memberName}.`,
+          `All ${activeWithLoad[0].assigned} recorded assignments are currently on ${activeWithLoad[0].memberName}.`,
+        ),
       );
     }
 
     if (totalOverdue > 0) {
       insights.push(
-        `Terdapat ${totalOverdue} tugas rutin melewati jadwal yang perlu segera diselesaikan.`,
+        tr(
+          lang,
+          `Terdapat ${totalOverdue} tugas rutin melewati jadwal yang perlu segera diselesaikan.`,
+          `There ${totalOverdue === 1 ? "is" : "are"} ${totalOverdue} overdue recurring ${totalOverdue === 1 ? "task" : "tasks"} needing attention.`,
+        ),
       );
     }
   }

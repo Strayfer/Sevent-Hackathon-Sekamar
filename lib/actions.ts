@@ -1,8 +1,8 @@
 import { budgetSnapshot } from "./budget";
 import { formatRp, uid } from "./format";
+import { type Lang, getLang, tr } from "./i18nCore";
 import { buildPatunganShares } from "./patungan";
 import {
-  choreCostLabel,
   clampDays,
   getEffectiveAssignee,
   getIntervalInfo,
@@ -40,19 +40,11 @@ export function pushMsg(
   return { ...s, chatMessages: [...s.chatMessages, m] };
 }
 
-function nameOf(s: AppState, id: string | null | undefined): string {
-  return s.members.find((m) => m.id === id)?.name ?? "Penghuni";
+function nameOf(s: AppState, id: string | null | undefined, lang: Lang = getLang()): string {
+  return s.members.find((m) => m.id === id)?.name ?? tr(lang, "Penghuni", "Roommate");
 }
 
-function joinList(items: string[], lang: "id" | "en" = "id"): string {
-  const conj = lang === "en" ? "and" : "dan";
-  if (items.length === 0) return "";
-  if (items.length === 1) return items[0];
-  if (items.length === 2) return `${items[0]} ${conj} ${items[1]}`;
-  return `${items.slice(0, -1).join(", ")}, ${conj} ${items[items.length - 1]}`;
-}
-
-function timeGreeting(now: Date, lang: "id" | "en" = "id"): string {
+function timeGreeting(now: Date, lang: Lang = getLang()): string {
   const h = now.getHours();
   if (lang === "en") {
     if (h >= 4 && h < 12) return "Good morning";
@@ -77,55 +69,67 @@ export interface RoommateTurnGroup {
   tasks: RoommateTaskTurn[];
 }
 
+export interface SitrepSummaryItem {
+  chore: Chore;
+  detailText: string | null;
+  detailTone: "muted" | "warn" | "accent";
+}
+
 export interface SitrepData {
+  greetingPrefix: string;
+  viewerMember: Member | null;
+  summaryItems: SitrepSummaryItem[];
+  emptyStatusLine: string | null;
   greetingText: string;
   myTasks: Chore[];
   roommateTurns: RoommateTurnGroup[];
 }
 
 /**
- * Live, state-derived Sitrep personalized to the current viewer in Sekamar's clean, leaning-professional tone.
- * Splits assignments into Salvo 1 (`myTasks`) and Salvo 2 (`roommateTurns`) ephemerally per viewer.
+ * Live, state-derived Sitrep personalized to the current viewer.
+ * Compact two-line opening salvo (L1 greeting + member name; L2 <= 20 words, max 2 urgent tasks)
+ * paired with full task rows (Zone 1) and roommates' turns (Zone 2).
  */
 export function buildLiveSitrep(
   s: AppState,
   activeMemberId: string | null,
   now: Date = new Date(),
-  lang: "id" | "en" = "id",
+  lang: Lang = getLang(),
 ): SitrepData {
   const greet = timeGreeting(now, lang);
   const me = s.members.find((m) => m.id === activeMemberId) ?? s.members[0] ?? null;
+
   if (!me) {
+    const emptyLine = tr(
+      lang,
+      "Tambahkan penghuni di **Pengaturan Kamar** untuk mulai.",
+      "Add roommates in **Room Settings** to get started.",
+    );
     return {
-      greetingText:
-        lang === "en"
-          ? `${greet}. Add roommates in **Room Settings** first so turns can be assigned.`
-          : `${greet}. Tambahkan penghuni di **Pengaturan Kamar** terlebih dahulu agar pembagian giliran dapat dimulai.`,
+      greetingPrefix: greet,
+      viewerMember: null,
+      summaryItems: [],
+      emptyStatusLine: emptyLine,
+      greetingText: `${greet}.\n${emptyLine}`,
       myTasks: [],
       roommateTurns: [],
     };
   }
 
   const todayStr = getLocalDateStr(now);
-  const isAdmin = me.id === s.adminMemberId;
 
-  // Brand-new room with zero tasks configured yet
   if (s.chores.length === 0) {
-    if (lang === "en") {
-      const adminHint = isAdmin
-        ? " You can add tasks and rotation orders in **Room Settings**."
-        : " The Room Admin can configure tasks in **Room Settings**.";
-      return {
-        greetingText: `${greet}, **${me.name}**. This room has **no tasks configured yet**.${adminHint}`,
-        myTasks: [],
-        roommateTurns: [],
-      };
-    }
-    const adminHint = isAdmin
-      ? " Kamu dapat menambahkan daftar tugas dan urutan giliran di **Pengaturan Kamar**."
-      : " Admin Kamar dapat menambahkan daftar tugas di **Pengaturan Kamar**.";
+    const emptyLine = tr(
+      lang,
+      "Belum ada tugas diatur — tambahkan di **Pengaturan Kamar**.",
+      "No tasks configured yet — add them in **Room Settings**.",
+    );
     return {
-      greetingText: `${greet}, **${me.name}**. Kamar ini **belum ada tugas yang diatur**.${adminHint}`,
+      greetingPrefix: greet,
+      viewerMember: me,
+      summaryItems: [],
+      emptyStatusLine: emptyLine,
+      greetingText: `${greet}, **${me.name}**.\n${emptyLine}`,
       myTasks: [],
       roommateTurns: [],
     };
@@ -152,29 +156,25 @@ export function buildLiveSitrep(
       continue;
     }
 
-    // Effective today's assignments for OTHER roommates (Salvo 2)
+    // Effective today's assignments for OTHER roommates (Zone 2)
     if (c.mode === "shift") {
       const info = getShiftInfo(c, s.members, now);
       const statusText =
-        lang === "en"
-          ? info.daysRemaining === 1
-            ? "last day"
-            : `${info.daysRemaining} days left`
-          : info.daysRemaining === 1
-            ? "sisa 1 hari"
-            : `sisa ${info.daysRemaining} hari`;
+        info.daysRemaining === 1
+          ? tr(lang, "sisa 1 hari", "1 day left")
+          : tr(lang, `sisa ${info.daysRemaining} hari`, `${info.daysRemaining} days left`);
       const waDueStatus = info.daysRemaining === 1 ? "hari terakhir" : `sisa ${info.daysRemaining} hari`;
       const list = otherTasksByMemberId.get(eff) ?? [];
       list.push({ chore: c, statusText, waDueStatus, isIntervalDue: false });
       otherTasksByMemberId.set(eff, list);
     } else if (c.mode === "interval") {
       if (!isIntervalTaskDue(c, todayStr)) continue;
-      const statusText = lang === "en" ? "Today" : "Hari ini";
+      const statusText = tr(lang, "Hari ini", "Today");
       const list = otherTasksByMemberId.get(eff) ?? [];
       list.push({ chore: c, statusText, waDueStatus: "jadwal hari ini", isIntervalDue: true });
       otherTasksByMemberId.set(eff, list);
     } else {
-      const statusText = lang === "en" ? "Today" : "Hari ini";
+      const statusText = tr(lang, "Hari ini", "Today");
       const list = otherTasksByMemberId.get(eff) ?? [];
       list.push({ chore: c, statusText, waDueStatus: "giliran beli aktif", isIntervalDue: false });
       otherTasksByMemberId.set(eff, list);
@@ -191,109 +191,96 @@ export function buildLiveSitrep(
   }
 
   const myTasks = [...myShifts, ...myDueIntervals, ...myEvents];
-  const sentences: string[] = [`${greet}, **${me.name}**.`];
 
-  if (myShifts.length > 0) {
-    const shiftParts = myShifts.map((c) => {
-      const info = getShiftInfo(c, s.members, now);
-      const nextName = info.nextOwnerId ? nameOf(s, info.nextOwnerId) : "";
-      if (lang === "en") {
-        if (info.daysRemaining === 1) {
-          return nextName
-            ? `**${c.name}** (**last day**, next up **${nextName}**)`
-            : `**${c.name}** (**last day**)`;
-        }
-        return nextName
-          ? `**${c.name}** (**${info.daysRemaining} days left**, next up **${nextName}**)`
-          : `**${c.name}** (**${info.daysRemaining} days left**)`;
-      }
-      if (info.daysRemaining === 1) {
-        return nextName
-          ? `**${c.name}** (**hari terakhir**, lanjut ke **${nextName}**)`
-          : `**${c.name}** (**hari terakhir**)`;
-      }
-      return nextName
-        ? `**${c.name}** (**sisa ${info.daysRemaining} hari**, lanjut ke **${nextName}**)`
-        : `**${c.name}** (**sisa ${info.daysRemaining} hari**)`;
+  // Prioritize up to 2 most urgent tasks for the compact L2 summary line
+  const prioritizedCandidates: Array<{ priority: number; item: SitrepSummaryItem }> = [];
+
+  for (const c of myDueIntervals) {
+    const info = getIntervalInfo(c, now);
+    const overdueDays = c.lastDoneAt ? Math.max(0, info.daysSince - info.safeIntervalDays) : 0;
+    const hasCost = (c.cost ?? 0) > 0;
+    const item: SitrepSummaryItem = hasCost
+      ? { chore: c, detailText: formatRp(c.cost), detailTone: "accent" }
+      : {
+          chore: c,
+          detailText:
+            overdueDays > 0
+              ? tr(lang, `terlambat ${overdueDays} hari`, `${overdueDays}d overdue`)
+              : tr(lang, "hari ini", "today"),
+          detailTone: "warn",
+        };
+    prioritizedCandidates.push({ priority: overdueDays > 0 ? 10 : 20, item });
+  }
+
+  for (const c of myShifts) {
+    const info = getShiftInfo(c, s.members, now);
+    const isLastDay = info.daysRemaining === 1;
+    const detailText = isLastDay
+      ? tr(lang, "sisa 1 hari", "1 day left")
+      : tr(lang, `sisa ${info.daysRemaining} hari`, `${info.daysRemaining} days left`);
+    prioritizedCandidates.push({
+      priority: isLastDay ? 15 : 30 + Math.min(info.daysRemaining, 30),
+      item: { chore: c, detailText, detailTone: "muted" },
     });
-    sentences.push(
-      lang === "en"
-        ? `It is your turn today for ${joinList(shiftParts, "en")}.`
-        : `Hari ini giliranmu untuk ${joinList(shiftParts, "id")}.`,
-    );
   }
 
-  if (myDueIntervals.length > 0) {
-    const dueParts = myDueIntervals.map((c) => {
-      const info = getIntervalInfo(c, now);
-      const overdueDays = c.lastDoneAt ? Math.max(0, info.daysSince - info.safeIntervalDays) : 0;
-      const statusBadge =
-        lang === "en"
-          ? overdueDays > 0
-            ? `**${overdueDays}d overdue**`
-            : "**today**"
-          : overdueDays > 0
-            ? `**terlambat ${overdueDays} hari**`
-            : "**hari ini**";
-      const costStr = (c.cost ?? 0) > 0 ? `, **${choreCostLabel(c)}**` : "";
-      return `**${c.name}** (${statusBadge}${costStr})`;
+  for (const c of myEvents) {
+    const hasCost = (c.cost ?? 0) > 0;
+    prioritizedCandidates.push({
+      priority: 40,
+      item: {
+        chore: c,
+        detailText: hasCost ? formatRp(c.cost) : null,
+        detailTone: "accent",
+      },
     });
-    sentences.push(
-      lang === "en"
-        ? `Routine tasks due: ${joinList(dueParts, "en")}.`
-        : `Tugas rutin yang perlu diselesaikan: ${joinList(dueParts, "id")}.`,
+  }
+
+  prioritizedCandidates.sort((a, b) => a.priority - b.priority);
+  const summaryItems = prioritizedCandidates.slice(0, 2).map((x) => x.item);
+
+  const l1 = `${greet}, **${me.name}**.`;
+
+  if (summaryItems.length > 0) {
+    const prefix = tr(lang, "**Giliranmu** hari ini:", "**Your turns** today:");
+    const parts = summaryItems.map((it) =>
+      it.detailText ? `**${it.chore.name}** (${it.detailText})` : `**${it.chore.name}**`,
+    );
+    const l2 = `${prefix} ${parts.join(" · ")}.`;
+    return {
+      greetingPrefix: greet,
+      viewerMember: me,
+      summaryItems,
+      emptyStatusLine: null,
+      greetingText: `${l1}\n${l2}`,
+      myTasks,
+      roommateTurns,
+    };
+  }
+
+  // Zero tasks due today for this viewer -> compact 1-line L2
+  let emptyStatusLine = tr(lang, "Tidak ada giliran hari ini.", "No turns due today.");
+  if (myUpcomingIntervals.length > 0) {
+    const nearest = [...myUpcomingIntervals].sort(
+      (a, b) => getIntervalInfo(a, now).daysUntilDue - getIntervalInfo(b, now).daysUntilDue,
+    )[0];
+    const days = getIntervalInfo(nearest, now).daysUntilDue;
+    emptyStatusLine = tr(
+      lang,
+      `Tidak ada giliran hari ini · Berikutnya **${nearest.name}** (${days} hari lagi).`,
+      `No turns due today · Next up **${nearest.name}** (in ${days} ${days === 1 ? "day" : "days"}).`,
     );
   }
 
-  if (myEvents.length > 0) {
-    const eventParts = myEvents.map((c) => {
-      const costStr = (c.cost ?? 0) > 0 ? ` (**${choreCostLabel(c)}**)` : "";
-      return `**${c.name}**${costStr}`;
-    });
-    sentences.push(
-      lang === "en"
-        ? `Active purchase turn on you: ${joinList(eventParts, "en")}.`
-        : `Giliran beli aktif di kamu: ${joinList(eventParts, "id")}.`,
-    );
-  }
-
-  if (myTasks.length === 0) {
-    sentences.push(
-      lang === "en"
-        ? "You have **no tasks due** today."
-        : "Hari ini kamu **tidak memiliki tugas** yang perlu ditangani.",
-    );
-    if (myUpcomingIntervals.length > 0) {
-      const nextList = myUpcomingIntervals.map((c) => {
-        const info = getIntervalInfo(c, now);
-        return lang === "en"
-          ? `**${c.name}** is scheduled in **${info.daysUntilDue} days**`
-          : `**${c.name}** dijadwalkan **${info.daysUntilDue} hari lagi**`;
-      });
-      sentences.push(`${joinList(nextList, lang)}.`);
-    }
-    if (s.room.budgetEnabled) {
-      const b = budgetSnapshot(s.expenses, s.room.budget, now.getTime());
-      if (s.room.budget > 0) {
-        const rem = s.room.budget - b.total;
-        if (lang === "en") {
-          sentences.push(
-            rem >= 0
-              ? `Monthly room budget remaining: **${formatRp(rem)}**.`
-              : `Monthly spending exceeded the budget by **${formatRp(Math.abs(rem))}**.`,
-          );
-        } else {
-          sentences.push(
-            rem >= 0
-              ? `Budget kamar bulan ini tersisa **${formatRp(rem)}**.`
-              : `Pengeluaran bulan ini melewati budget sebesar **${formatRp(Math.abs(rem))}**.`,
-          );
-        }
-      }
-    }
-  }
-
-  return { greetingText: sentences.join(" "), myTasks, roommateTurns };
+  return {
+    greetingPrefix: greet,
+    viewerMember: me,
+    summaryItems: [],
+    emptyStatusLine,
+    greetingText: `${l1}\n${emptyStatusLine}`,
+    myTasks,
+    roommateTurns,
+  };
 }
 
 /** Clears shared room chat thread cleanly (Admin-only in UI). */
@@ -301,11 +288,19 @@ export function resetChatMessages(s: AppState): AppState {
   return { ...s, chatMessages: [] };
 }
 
-function budgetAlertText(pct: number, target: number, status: "hampir" | "lewat"): string {
+function budgetAlertText(pct: number, target: number, status: "hampir" | "lewat", lang: Lang = getLang()): string {
   if (status === "lewat") {
-    return `Catatan anggaran: pengeluaran bulan ini telah mencapai **${pct}%** (**Melebihi batas** dari **${formatRp(target)}**).`;
+    return tr(
+      lang,
+      `Catatan anggaran: pengeluaran bulan ini telah mencapai **${pct}%** (**Melebihi batas** dari **${formatRp(target)}**).`,
+      `Budget alert: this month's spending reached **${pct}%** (**Over budget** of **${formatRp(target)}**).`,
+    );
   }
-  return `Catatan anggaran: budget bulan ini sudah terpakai **${pct}%** (**Hampir penuh** dari **${formatRp(target)}**).`;
+  return tr(
+    lang,
+    `Catatan anggaran: budget bulan ini sudah terpakai **${pct}%** (**Hampir penuh** dari **${formatRp(target)}**).`,
+    `Budget alert: this month's budget is **${pct}%** used (**Almost full** of **${formatRp(target)}**).`,
+  );
 }
 
 export interface NewEntryInput {
@@ -320,10 +315,12 @@ export interface NewEntryInput {
   proofImage?: string;
   ocrSummary?: string;
   customReply?: string;
+  lang?: Lang;
 }
 
 /** Logs a pay-on-your-own expense (or opt-in Patungan) and broadcasts a concise synced message to shared room chat. */
 export function logEntry(s: AppState, input: NewEntryInput): AppState {
+  const lang = input.lang ?? getLang();
   const id = uid();
   const now = Date.now();
   const before = budgetSnapshot(s.expenses, s.room.budget, now);
@@ -353,24 +350,38 @@ export function logEntry(s: AppState, input: NewEntryInput): AppState {
     ],
   };
 
-  const payerName = nameOf(s, input.paidBy);
+  const payerName = nameOf(s, input.paidBy, lang);
 
   if (isPatungan && shares) {
     const shareAmt = shares[0]?.amount ?? input.amount;
     const reply =
       input.customReply ??
-      `**${payerName}** mencatat tagihan patungan **${input.title}** sebesar **${formatRp(input.amount)}** (**${formatRp(shareAmt)}** per orang untuk ${shares.length} penghuni).`;
+      tr(
+        lang,
+        `**${payerName}** mencatat tagihan patungan **${input.title}** sebesar **${formatRp(input.amount)}** (**${formatRp(shareAmt)}** per orang untuk ${shares.length} penghuni).`,
+        `**${payerName}** logged a split bill **${input.title}** of **${formatRp(input.amount)}** (**${formatRp(shareAmt)}** each across ${shares.length} roommates).`,
+      );
     next = pushMsg(next, "assistant", reply, {
       proofImage: input.proofImage,
       ocrSummary: input.ocrSummary,
       card: { type: "patungan", billId: id },
     });
   } else {
-    const amtPart = input.amount > 0 ? ` sebesar **${formatRp(input.amount)}**` : "";
-    const proofPart = input.ocrSummary ? `, ${input.ocrSummary.toLowerCase()}` : input.proofImage ? " dengan foto bukti" : "";
+    const amtPart = input.amount > 0
+      ? tr(lang, ` sebesar **${formatRp(input.amount)}**`, ` (**${formatRp(input.amount)}**)`)
+      : "";
+    const proofPart = input.ocrSummary
+      ? `, ${input.ocrSummary.toLowerCase()}`
+      : input.proofImage
+        ? tr(lang, " dengan foto bukti", " with receipt photo")
+        : "";
     const reply =
       input.customReply ??
-      `**${payerName}** mencatat **${input.title}**${amtPart}${proofPart} ke dalam **Sejarah**.`;
+      tr(
+        lang,
+        `**${payerName}** mencatat **${input.title}**${amtPart}${proofPart} ke dalam **Sejarah**.`,
+        `**${payerName}** logged **${input.title}**${amtPart}${proofPart} to **History**.`,
+      );
     next = pushMsg(next, "assistant", reply, {
       proofImage: input.proofImage,
       ocrSummary: input.ocrSummary,
@@ -380,7 +391,7 @@ export function logEntry(s: AppState, input: NewEntryInput): AppState {
 
   const after = budgetSnapshot(next.expenses, next.room.budget, now);
   if (next.room.budgetEnabled && next.room.budget > 0 && after.status !== "aman" && after.status !== before.status) {
-    next = pushMsg(next, "assistant", budgetAlertText(after.pct, after.target, after.status), {
+    next = pushMsg(next, "assistant", budgetAlertText(after.pct, after.target, after.status, lang), {
       card: { type: "budget", ...after },
     });
   }
@@ -391,7 +402,12 @@ export function logEntry(s: AppState, input: NewEntryInput): AppState {
  * 1-click Undo: removes the Sejarah log entry, restores exact task state,
  * and broadcasts a synced system notice to shared room chat.
  */
-export function cancelEntry(s: AppState, id: string, actorMemberId?: string | null): AppState {
+export function cancelEntry(
+  s: AppState,
+  id: string,
+  actorMemberId?: string | null,
+  lang: Lang = getLang(),
+): AppState {
   const target = s.expenses.find((e) => e.id === id);
   if (!target) return s;
 
@@ -402,7 +418,7 @@ export function cancelEntry(s: AppState, id: string, actorMemberId?: string | nu
       if (c.id !== target.choreId) return c;
       if (target.choreAction === "interval_done") {
         const prevId = target.previousAssigneeId ?? c.currentAssigneeId;
-        restoredToName = nameOf(s, prevId);
+        restoredToName = nameOf(s, prevId, lang);
         return {
           ...c,
           currentAssigneeId: prevId,
@@ -411,7 +427,7 @@ export function cancelEntry(s: AppState, id: string, actorMemberId?: string | nu
       }
       if (target.choreAction === "event_done") {
         const prevId = target.previousAssigneeId ?? c.currentAssigneeId;
-        restoredToName = nameOf(s, prevId);
+        restoredToName = nameOf(s, prevId, lang);
         return {
           ...c,
           currentAssigneeId: prevId,
@@ -428,10 +444,16 @@ export function cancelEntry(s: AppState, id: string, actorMemberId?: string | nu
   };
 
   const actorIsAdmin = !!actorMemberId && actorMemberId === s.adminMemberId;
-  const ownerName = nameOf(s, target.paidBy);
-  const actorLabel = actorIsAdmin ? "Admin" : actorMemberId ? nameOf(s, actorMemberId) : "Admin";
-  const turnNote = restoredToName ? ` Giliran dikembalikan ke ${restoredToName}.` : "";
-  const notice = `${actorLabel} membatalkan catatan '${target.title}' oleh ${ownerName}.${turnNote}`;
+  const ownerName = nameOf(s, target.paidBy, lang);
+  const actorLabel = actorIsAdmin ? "Admin" : actorMemberId ? nameOf(s, actorMemberId, lang) : "Admin";
+  const turnNote = restoredToName
+    ? tr(lang, ` Giliran dikembalikan ke ${restoredToName}.`, ` Turn restored to ${restoredToName}.`)
+    : "";
+  const notice = tr(
+    lang,
+    `${actorLabel} membatalkan catatan '${target.title}' oleh ${ownerName}.${turnNote}`,
+    `${actorLabel} cancelled entry '${target.title}' by ${ownerName}.${turnNote}`,
+  );
   next = pushMsg(next, "system", notice);
 
   return next;
@@ -451,6 +473,7 @@ export function doneChore(
   proofImage?: string,
   ocrSummary?: string,
   customReply?: string,
+  lang: Lang = getLang(),
 ): AppState {
   const c = s.chores.find((x) => x.id === choreId);
   if (!c) return s;
@@ -459,7 +482,11 @@ export function doneChore(
     return pushMsg(
       s,
       "assistant",
-      `**${c.name}** adalah piket bergilir otomatis (${shiftRemainingLabel(c, s.members, nowDate)}), sehingga tidak perlu ditandai selesai. Gunakan menu **Tukar** jika perlu bertukar periode ini.`,
+      tr(
+        lang,
+        `**${c.name}** adalah piket bergilir otomatis (${shiftRemainingLabel(c, s.members, nowDate, lang)}), sehingga tidak perlu ditandai selesai. Gunakan menu **Tukar** jika perlu bertukar periode ini.`,
+        `**${c.name}** is an automatic rotating shift (${shiftRemainingLabel(c, s.members, nowDate, lang)}), so it does not need to be marked done. Use **Swap** if you need to trade this period.`,
+      ),
     );
   }
 
@@ -478,11 +505,15 @@ export function doneChore(
   const shares = isPatungan ? buildPatunganShares(cost, activeMembers, payerId, nowMs) : undefined;
   const expenseId = uid();
   const before = budgetSnapshot(s.expenses, s.room.budget, nowMs);
-  const payerName = nameOf(s, payerId);
+  const payerName = nameOf(s, payerId, lang);
   const nextId = getNextActiveInOrder(c, effectiveId, s.members) ?? c.currentAssigneeId;
-  const nextName = nameOf(s, nextId);
+  const nextName = nameOf(s, nextId, lang);
 
-  const proofTag = ocrSummary ? `, ${ocrSummary.toLowerCase()}` : proofImage ? ", bukti terlampir" : "";
+  const proofTag = ocrSummary
+    ? `, ${ocrSummary.toLowerCase()}`
+    : proofImage
+      ? tr(lang, ", bukti terlampir", ", proof attached")
+      : "";
   const costDetail = cost > 0 ? ` (**${formatRp(cost)}**${proofTag})` : "";
 
   if (c.mode === "interval") {
@@ -520,7 +551,11 @@ export function doneChore(
 
     const reply =
       customReply ??
-      `**${payerName}** baru saja menyelesaikan **${c.name}**${costDetail}. Giliran berikutnya (${safeIntervalDays} hari lagi) pindah ke **${nextName}**.`;
+      tr(
+        lang,
+        `**${payerName}** baru saja menyelesaikan **${c.name}**${costDetail}. Giliran berikutnya (${safeIntervalDays} hari lagi) pindah ke **${nextName}**.`,
+        `**${payerName}** just completed **${c.name}**${costDetail}. Next turn (in ${safeIntervalDays} ${safeIntervalDays === 1 ? "day" : "days"}) goes to **${nextName}**.`,
+      );
     next = pushMsg(next, "assistant", reply, {
       proofImage,
       ocrSummary,
@@ -529,7 +564,7 @@ export function doneChore(
 
     const after = budgetSnapshot(next.expenses, next.room.budget, nowMs);
     if (next.room.budgetEnabled && next.room.budget > 0 && after.status !== "aman" && after.status !== before.status) {
-      next = pushMsg(next, "assistant", budgetAlertText(after.pct, after.target, after.status), {
+      next = pushMsg(next, "assistant", budgetAlertText(after.pct, after.target, after.status, lang), {
         card: { type: "budget", ...after },
       });
     }
@@ -566,8 +601,16 @@ export function doneChore(
   const reply =
     customReply ??
     (isPatungan
-      ? `**${payerName}** menyelesaikan **${c.name}** (**${formatRp(cost)}**, masuk patungan). Giliran berikutnya pindah ke **${nextName}**.`
-      : `**${payerName}** baru saja menyelesaikan **${c.name}**${costDetail}. Giliran berikutnya pindah ke **${nextName}**.`);
+      ? tr(
+          lang,
+          `**${payerName}** menyelesaikan **${c.name}** (**${formatRp(cost)}**, masuk patungan). Giliran berikutnya pindah ke **${nextName}**.`,
+          `**${payerName}** completed **${c.name}** (**${formatRp(cost)}**, split bill). Next turn goes to **${nextName}**.`,
+        )
+      : tr(
+          lang,
+          `**${payerName}** baru saja menyelesaikan **${c.name}**${costDetail}. Giliran berikutnya pindah ke **${nextName}**.`,
+          `**${payerName}** just completed **${c.name}**${costDetail}. Next turn goes to **${nextName}**.`,
+        ));
   next = pushMsg(next, "assistant", reply, {
     proofImage,
     ocrSummary,
@@ -576,7 +619,7 @@ export function doneChore(
 
   const after = budgetSnapshot(next.expenses, next.room.budget, nowMs);
   if (next.room.budgetEnabled && next.room.budget > 0 && after.status !== "aman" && after.status !== before.status) {
-    next = pushMsg(next, "assistant", budgetAlertText(after.pct, after.target, after.status), {
+    next = pushMsg(next, "assistant", budgetAlertText(after.pct, after.target, after.status, lang), {
       card: { type: "budget", ...after },
     });
   }
@@ -595,6 +638,7 @@ export function swapChore(
   targetMemberId?: string,
   nowDate: Date = new Date(),
   customReply?: string,
+  lang: Lang = getLang(),
 ): AppState {
   const c = s.chores.find((x) => x.id === choreId);
   if (!c) return s;
@@ -603,8 +647,8 @@ export function swapChore(
   const nextId = targetMemberId ?? getNextActiveInOrder(c, currentId, s.members);
   if (!nextId) return s;
 
-  const fromName = nameOf(s, currentId);
-  const toName = nameOf(s, nextId);
+  const fromName = nameOf(s, currentId, lang);
+  const toName = nameOf(s, nextId, lang);
 
   if (c.mode === "shift") {
     const { periodIndex } = getShiftInfo(c, s.members, nowDate);
@@ -612,19 +656,39 @@ export function swapChore(
     const next = { ...s, chores: s.chores.map((x) => (x.id === choreId ? updated : x)) };
     const reply =
       customReply ??
-      `Khusus periode ini, piket **${c.name}** ditukar dari **${fromName}** ke **${toName}**. Periode berikutnya kembali mengikuti urutan normal.`;
+      tr(
+        lang,
+        `Khusus periode ini, piket **${c.name}** ditukar dari **${fromName}** ke **${toName}**. Periode berikutnya kembali mengikuti urutan normal.`,
+        `For this period only, **${c.name}** shift was swapped from **${fromName}** to **${toName}**. Next period returns to normal order.`,
+      );
     return pushMsg(next, "assistant", reply);
   }
 
   const updated: Chore = { ...c, currentAssigneeId: nextId };
   const next = { ...s, chores: s.chores.map((x) => (x.id === choreId ? updated : x)) };
-  const kindWord = c.mode === "event" ? "giliran beli" : "tugas rutin";
-  const reply = customReply ?? `Giliran ${kindWord} **${c.name}** ditukar dari **${fromName}** ke **${toName}**.`;
+  const kindWord =
+    c.mode === "event"
+      ? tr(lang, "giliran beli", "purchase turn")
+      : tr(lang, "tugas rutin", "recurring task");
+  const reply =
+    customReply ??
+    tr(
+      lang,
+      `Giliran ${kindWord} **${c.name}** ditukar dari **${fromName}** ke **${toName}**.`,
+      `The ${kindWord} **${c.name}** was swapped from **${fromName}** to **${toName}**.`,
+    );
   return pushMsg(next, "assistant", reply);
 }
 
 /** Toggle away state; with `announce`, report turns that shifted because the member is away. */
-export function setAway(s: AppState, memberId: string, away: boolean, announce = false, now: Date = new Date()): AppState {
+export function setAway(
+  s: AppState,
+  memberId: string,
+  away: boolean,
+  announce = false,
+  now: Date = new Date(),
+  lang: Lang = getLang(),
+): AppState {
   const members = s.members.map((m) => (m.id === memberId ? { ...m, away } : m));
   let next: AppState = { ...s, members };
   if (!announce) return next;
@@ -633,11 +697,25 @@ export function setAway(s: AppState, memberId: string, away: boolean, announce =
     const beforeId = getEffectiveAssignee(c, s.members, now);
     const afterId = getEffectiveAssignee(c, members, now);
     if (beforeId && afterId && beforeId !== afterId) {
-      moved.push(`- **${c.name}** dialihkan sementara ke **${nameOf(next, afterId)}**`);
+      moved.push(
+        tr(
+          lang,
+          `- **${c.name}** dialihkan sementara ke **${nameOf(next, afterId, lang)}**`,
+          `- **${c.name}** temporarily reassigned to **${nameOf(next, afterId, lang)}**`,
+        ),
+      );
     }
   }
   if (moved.length > 0) {
-    next = pushMsg(next, "assistant", `Beberapa giliran dialihkan sementara:\n${moved.join("\n")}`);
+    next = pushMsg(
+      next,
+      "assistant",
+      tr(
+        lang,
+        `Beberapa giliran dialihkan sementara:\n${moved.join("\n")}`,
+        `Some turns were temporarily reassigned:\n${moved.join("\n")}`,
+      ),
+    );
   }
   return next;
 }
@@ -678,13 +756,14 @@ export function transferAdmin(s: AppState, targetMemberId: string): AppState {
   return { ...s, adminMemberId: targetMemberId };
 }
 
-/** Mark an individual roommate's share in a standalone opt-in Patungan bill as Lunas (or Belum bayar). */
+/** Mark an individual roommate's share in a standalone opt-in Patungan bill as Paid (or Unpaid). */
 export function setPatunganSharePaid(
   s: AppState,
   billId: string,
   memberId: string,
   paid: boolean,
   proof?: ProofMeta,
+  lang: Lang = getLang(),
 ): AppState {
   const bill = s.expenses.find((e) => e.id === billId && e.isPatungan);
   if (!bill || !bill.shares) return s;
@@ -703,10 +782,18 @@ export function setPatunganSharePaid(
       };
     }),
   };
-  const memberName = nameOf(s, memberId);
+  const memberName = nameOf(s, memberId, lang);
   const shareAmt = bill.shares.find((sh) => sh.memberId === memberId)?.amount ?? 0;
   const msg = paid
-    ? `Bagian **${memberName}** untuk patungan **${bill.title}** (**${formatRp(shareAmt)}**) ditandai **Lunas**.`
-    : `Status **${memberName}** pada patungan **${bill.title}** dikembalikan ke **Belum bayar**.`;
+    ? tr(
+        lang,
+        `Bagian **${memberName}** untuk patungan **${bill.title}** (**${formatRp(shareAmt)}**) ditandai **Lunas**.`,
+        `**${memberName}**'s share for **${bill.title}** (**${formatRp(shareAmt)}**) was marked **Paid**.`,
+      )
+    : tr(
+        lang,
+        `Status **${memberName}** pada patungan **${bill.title}** dikembalikan ke **Belum bayar**.`,
+        `**${memberName}**'s status on **${bill.title}** was reverted to **Unpaid**.`,
+      );
   return pushMsg(updated, "assistant", msg);
 }

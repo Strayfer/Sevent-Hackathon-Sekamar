@@ -8,65 +8,47 @@ export function plainTextFromMarkdown(text: string): string {
   return text.replace(/\*\*(.+?)\*\*/g, "$1").replace(/`([^`]+)`/g, "$1");
 }
 
-const URGENT_RE =
-  /^(?:wajib unggah bukti|jatuh tempo(?:\s+hari ini)?|terlambat(?:\s+\d+\s+hari)?|melebihi batas|lewat\s+rp\s?\d+(?:[.,]\d+)*|hari terakhir|belum bayar|belum selesai|belum beres|perlu ditangani)$/i;
+// Highlight vocabulary limited to three text-only roles (zero inline pill backgrounds, zero blue underline):
+// 1) Member identity -> member-color TEXT
+// 2) Due / urgent    -> amber TEXT
+// 3) Your-turn / ok  -> emerald TEXT
+const DUE_URGENT_RE =
+  /^(?:wajib unggah bukti|jatuh tempo(?:\s+hari ini)?|terlambat(?:\s+\d+\s+hari)?|\d+d\s+overdue|overdue|due\s+today|melebihi batas|over\s+budget|lewat\s+rp\s?\d+(?:[.,]\d+)*|over\s+by\s+rp\s?\d+(?:[.,]\d+)*|hari terakhir|last\s+day|belum bayar|unpaid|belum selesai|belum beres|perlu ditangani|hari ini|today|hampir penuh|almost\s+full|belum ada tugas(?:\s+yang diatur)?|no\s+tasks\s+configured(?:\s+yet)?)$/i;
 
-const PERSONAL_TURN_RE = /^(?:giliran\s+kamu|giliranmu|tugasmu|tagihanmu|kamu)$/i;
+const YOUR_TURN_RE =
+  /^(?:giliran\s+kamu|giliranmu|your\s+turns?|tugasmu|tagihanmu|lunas|paid|aman|on\s+track|terverifikasi(?:\s+ai)?|ai\s+verified)$/i;
 
-const POSITIVE_RE =
-  /^(?:tidak memiliki tugas|bebas tugas|lunas|aman|terverifikasi(?:\s+ai)?)$/i;
-
-const NO_TASK_RE = /^belum ada tugas(?:\s+yang diatur)?$/i;
-
-const IMMINENT_DAY_RE = /^(?:hari ini|besok|lusa|hampir penuh)$/i;
-
-const DATE_OR_COUNTER_RE =
-  /^(?:sisa\s+\d+\s+hari|\d+\s+hari\s+lagi|(?:setiap|tiap)\s+\d+\s+hari|minggu ini|bulan ini|(?:giliran\s+)?pindah\s+ke\s+\S+|\d{1,2}\s+(?:jan(?:uari)?|feb(?:ruari)?|mar(?:et)?|apr(?:il)?|mei|jun(?:i)?|jul(?:i)?|agu(?:stus)?|sep(?:tember)?|okt(?:ober)?|nov(?:ember)?|des(?:ember)?)(?:\s+\d{4})?|(?:senin|selasa|rabu|kamis|jumat|sabtu|minggu))$/i;
-
-const RUPIAH_RE = /^-?rp\s?\d+(?:[.,]\d+)*(?:\s?(?:rb|ribu|jt|juta))?$/i;
-
-const LEADING_PUNCT_RE = /^[.,!?;:)\]}]/;
+const RUPIAH_RE = /^-?rp\s?\d+(?:[.,]\d+)*(?:\s?(?:rb|ribu|jt|juta|k|m))?$/i;
 
 const BASE_HIGHLIGHT_PATTERNS = [
   "\\bwajib unggah bukti\\b",
   "\\bjatuh tempo(?:\\s+hari ini)?\\b",
   "\\bterlambat(?:\\s+\\d+\\s+hari)?\\b",
+  "\\b\\d+d\\s+overdue\\b",
+  "\\bdue\\s+today\\b",
   "\\bmelebihi batas\\b",
+  "\\bover\\s+budget\\b",
   "\\blewat\\s+rp\\s?\\d+(?:[.,]\\d+)*\\b",
+  "\\bover\\s+by\\s+rp\\s?\\d+(?:[.,]\\d+)*\\b",
   "\\bhari terakhir\\b",
+  "\\blast\\s+day\\b",
   "\\bbelum bayar\\b",
+  "\\bunpaid\\b",
   "\\bbelum selesai\\b",
   "\\bbelum beres\\b",
   "\\bperlu ditangani\\b",
-  "\\btidak memiliki tugas\\b",
-  "\\bbelum ada tugas(?:\\s+yang diatur)?\\b",
-  "\\bbebas tugas\\b",
-  "\\bterverifikasi(?:\\s+ai)?\\b",
-  "\\bgiliran\\s+pindah\\s+ke\\s+[A-Za-zÀ-ÿ]+\\b",
+  "\\bhampir penuh\\b",
+  "\\balmost\\s+full\\b",
   "\\bgiliran\\s+kamu\\b",
   "\\bgiliranmu\\b",
-  "\\btugasmu\\b",
-  "\\btagihanmu\\b",
-  "\\bhari ini\\b",
-  "\\bbesok\\b",
-  "\\blusa\\b",
-  "\\bminggu ini\\b",
-  "\\bbulan ini\\b",
-  "\\bsisa\\s+\\d+\\s+hari\\b",
-  "\\b\\d+\\s+hari\\s+lagi\\b",
-  "\\b(?:setiap|tiap)\\s+\\d+\\s+hari\\b",
-  "-?\\brp\\s?\\d+(?:[.,]\\d+)*(?:\\s?(?:rb|ribu|jt|juta))?\\b",
-  "\\b\\d{1,2}\\s+(?:jan(?:uari)?|feb(?:ruari)?|mar(?:et)?|apr(?:il)?|mei|jun(?:i)?|jul(?:i)?|agu(?:stus)?|sep(?:tember)?|okt(?:ober)?|nov(?:ember)?|des(?:ember)?)(?:\\s+\\d{4})?\\b",
-  "\\b(?:senin|selasa|rabu|kamis|jumat|sabtu|minggu)\\b",
-  "\\bkamu\\b",
+  "\\byour\\s+turns?\\b",
+  "\\bterverifikasi(?:\\s+ai)?\\b",
+  "\\bai\\s+verified\\b",
+  "-?\\brp\\s?\\d+(?:[.,]\\d+)*(?:\\s?(?:rb|ribu|jt|juta|k|m))?\\b",
 ];
 
 function escapeRegExp(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function pillPadding(followedByPunct: boolean): string {
-  return followedByPunct ? "pl-1 pr-[1px] py-px" : "px-1 py-px";
 }
 
 function buildMemberColorLookup(members?: Member[]): {
@@ -83,8 +65,7 @@ function buildMemberColorLookup(members?: Member[]): {
       .sort((a, b) => b.name.trim().length - a.name.trim().length);
     for (const m of sorted) {
       const clean = m.name.trim();
-      // Never let a roommate name hijack semantic badges like "kamu" or "hari ini"
-      if (PERSONAL_TURN_RE.test(clean) || IMMINENT_DAY_RE.test(clean) || URGENT_RE.test(clean)) {
+      if (YOUR_TURN_RE.test(clean) || DUE_URGENT_RE.test(clean)) {
         continue;
       }
       const opt = getMemberColorOption(resolved.get(m.id));
@@ -105,13 +86,11 @@ function renderSemanticToken(
   content: string,
   key: string,
   fromBold: boolean,
-  followedByPunct: boolean,
   memberColorMap: Map<string, string>,
 ): React.ReactNode {
   const trimmed = content.trim();
-  const pad = pillPadding(followedByPunct);
 
-  // 0. Roommate with a chosen palette color -> crisp per-user color
+  // 1. Member identity -> member-color TEXT (no pill)
   const memberCls = memberColorMap.get(trimmed.toLowerCase());
   if (memberCls) {
     return (
@@ -121,41 +100,8 @@ function renderSemanticToken(
     );
   }
 
-  // 1. Overdue, unpaid, proof-required, or urgent warnings -> crisp rose tint
-  if (URGENT_RE.test(trimmed)) {
-    return (
-      <strong
-        key={key}
-        className={`rounded ${pad} font-semibold text-rose-700 bg-rose-500/10 dark:text-rose-300 dark:bg-rose-500/15`}
-      >
-        {content}
-      </strong>
-    );
-  }
-
-  // 2. Personal turn / "you" triggers -> bright emerald pill tint
-  if (PERSONAL_TURN_RE.test(trimmed)) {
-    return (
-      <strong
-        key={key}
-        className={`rounded ${pad} font-semibold text-emerald-700 bg-emerald-500/12 dark:text-emerald-300 dark:bg-emerald-500/18`}
-      >
-        {content}
-      </strong>
-    );
-  }
-
-  // 3. Positive / clear / free-of-tasks statuses -> crisp emerald semibold
-  if (POSITIVE_RE.test(trimmed)) {
-    return (
-      <strong key={key} className="font-semibold text-emerald-700 dark:text-emerald-300">
-        {content}
-      </strong>
-    );
-  }
-
-  // 4. Empty schedule notice -> crisp amber semibold
-  if (NO_TASK_RE.test(trimmed)) {
+  // 2. Due / urgent -> amber TEXT (no pill)
+  if (DUE_URGENT_RE.test(trimmed)) {
     return (
       <strong key={key} className="font-semibold text-amber-700 dark:text-amber-300">
         {content}
@@ -163,39 +109,21 @@ function renderSemanticToken(
     );
   }
 
-  // 5. Today / tomorrow / immediate deadlines -> bright amber pill tint
-  if (IMMINENT_DAY_RE.test(trimmed)) {
+  // 3. Your-turn / clear -> emerald TEXT (no pill)
+  if (YOUR_TURN_RE.test(trimmed)) {
     return (
-      <strong
-        key={key}
-        className={`rounded ${pad} font-semibold text-amber-800 bg-amber-500/15 dark:text-amber-300 dark:bg-amber-500/18`}
-      >
+      <strong key={key} className="font-semibold text-emerald-700 dark:text-emerald-300">
         {content}
       </strong>
     );
   }
 
-  // 6. Dates, weekdays, relative day counters & turn handoffs -> bright cyan/sky accent
-  if (DATE_OR_COUNTER_RE.test(trimmed)) {
-    return (
-      <strong
-        key={key}
-        className="font-semibold text-sky-700 underline decoration-sky-500/40 underline-offset-2 dark:text-sky-300 dark:decoration-sky-400/40"
-      >
-        {content}
-      </strong>
-    );
-  }
-
-  // 7. Rupiah figures -> tabular high-contrast badge
+  // Amounts -> plain accent TEXT (no pill)
   if (RUPIAH_RE.test(trimmed)) {
     return (
-      <strong
-        key={key}
-        className={`rp rounded ${pad} font-semibold text-fg bg-surface2 ring-1 ring-inset ring-[var(--line)]`}
-      >
+      <span key={key} className="rp font-medium text-accent">
         {content}
-      </strong>
+      </span>
     );
   }
 
@@ -213,7 +141,6 @@ function renderSemanticToken(
 function highlightPlainSegment(
   segment: string,
   keyPrefix: string,
-  nextSiblingStartsWithPunct: boolean,
   lookup: { map: Map<string, string>; regex: RegExp },
 ): React.ReactNode {
   if (!segment) return null;
@@ -224,11 +151,7 @@ function highlightPlainSegment(
       {pieces.map((piece, idx) => {
         if (!piece) return null;
         if (idx % 2 === 1) {
-          const nextPiece = pieces[idx + 1] ?? "";
-          const followedByPunct = nextPiece
-            ? LEADING_PUNCT_RE.test(nextPiece)
-            : nextSiblingStartsWithPunct;
-          return renderSemanticToken(piece, `${keyPrefix}-h-${idx}`, false, followedByPunct, lookup.map);
+          return renderSemanticToken(piece, `${keyPrefix}-h-${idx}`, false, lookup.map);
         }
         return <React.Fragment key={`${keyPrefix}-t-${idx}`}>{piece}</React.Fragment>;
       })}
@@ -245,11 +168,9 @@ function renderInline(
   const parts = line.split(regex);
   return parts.map((part, idx) => {
     const key = `${lineIdx}-${idx}`;
-    const nextPart = parts[idx + 1] ?? "";
-    const nextStartsWithPunct = LEADING_PUNCT_RE.test(nextPart);
 
     if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
-      return renderSemanticToken(part.slice(2, -2), key, true, nextStartsWithPunct, lookup.map);
+      return renderSemanticToken(part.slice(2, -2), key, true, lookup.map);
     }
     if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
       return (
@@ -258,14 +179,15 @@ function renderInline(
         </span>
       );
     }
-    return highlightPlainSegment(part, key, nextStartsWithPunct, lookup);
+    return highlightPlainSegment(part, key, lookup);
   });
 }
 
 /**
- * Clean React renderer for 14px Sitrep & AI chat prose: renders semantic **bold** tokens,
- * optional per-member palette colors, and auto-highlights high-priority triggers, dates,
- * deadlines, and Rupiah amounts with crisp Light/Dark contrast and flush punctuation spacing.
+ * Clean React renderer for 14px Sitrep & AI chat prose.
+ * Highlight vocabulary is strictly text-only across three roles:
+ * member identity (member color), due/urgent (amber), and your-turn (emerald).
+ * No inline pill backgrounds and no blue underline.
  */
 export default function RichText({ text, members }: { text: string; members?: Member[] }) {
   const lookup = buildMemberColorLookup(members);
@@ -286,7 +208,7 @@ export default function RichText({ text, members }: { text: string; members?: Me
   }
 
   return (
-    <div className="flex flex-col gap-2 text-[13px] font-normal leading-[1.5] tracking-normal text-prose sm:text-[14px] sm:leading-[1.6]">
+    <div className="flex flex-col gap-1.5 text-[13px] font-normal leading-[1.5] tracking-normal text-prose sm:text-[14px] sm:leading-[1.6]">
       {blocks.map((block, i) =>
         block.kind === "ul" ? (
           <ul key={i} className="flex flex-col gap-1.5 pl-0.5">

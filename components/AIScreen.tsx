@@ -338,22 +338,28 @@ function SettingsMenu({
                   type="button"
                   onClick={() => setView("main")}
                   className="rounded-lg p-1 text-muted hover:bg-surface2 hover:text-fg"
-                  aria-label="Kembali ke Pengaturan dan Opsi"
+                  aria-label={tr(lang, "Kembali ke Pengaturan dan Opsi", "Back to Settings and Options")}
                 >
                   <ArrowLeft size={14} />
                 </button>
-                <p className="text-[13px] font-semibold text-fg">Aksesibilitas</p>
+                <p className="text-[13px] font-semibold text-fg">{tr(lang, "Aksesibilitas", "Accessibility")}</p>
               </div>
 
               <div>
-                <p className="mb-1.5 text-[12px] font-medium text-muted">Ukuran Teks</p>
+                <p className="mb-1.5 text-[12px] font-medium text-muted">{tr(lang, "Ukuran Teks", "Text Size")}</p>
                 <div
                   className="grid grid-cols-3 gap-1 rounded-xl border border-line bg-surface2 p-1"
                   role="radiogroup"
-                  aria-label="Ukuran Teks"
+                  aria-label={tr(lang, "Ukuran Teks", "Text Size")}
                 >
                   {SCALES.map((s) => {
                     const isAct = a11y.textScale === s.value;
+                    const scaleLabel =
+                      s.value === "normal"
+                        ? tr(lang, "Normal", "Normal")
+                        : s.value === "large"
+                          ? tr(lang, "Besar", "Large")
+                          : tr(lang, "Ekstra", "Extra");
                     return (
                       <button
                         key={s.value}
@@ -365,7 +371,7 @@ function SettingsMenu({
                           isAct ? "bg-cta text-cta-fg" : "text-muted hover:text-fg"
                         }`}
                       >
-                        <span className="block">{s.label}</span>
+                        <span className="block">{scaleLabel}</span>
                         <span className="block text-[10px] opacity-80">{s.pct}</span>
                       </button>
                     );
@@ -375,24 +381,24 @@ function SettingsMenu({
 
               <div className="flex items-center justify-between gap-2">
                 <div>
-                  <p className="text-[12px] font-medium text-fg">Kontras Tinggi</p>
-                  <p className="text-[11px] text-subtle">Garis tegas WCAG AAA</p>
+                  <p className="text-[12px] font-medium text-fg">{tr(lang, "Kontras Tinggi", "High Contrast")}</p>
+                  <p className="text-[11px] text-subtle">{tr(lang, "Garis tegas WCAG AAA", "Crisp WCAG AAA borders")}</p>
                 </div>
                 <Toggle
                   checked={a11y.highContrast}
-                  label="Kontras Tinggi"
+                  label={tr(lang, "Kontras Tinggi", "High Contrast")}
                   onChange={(v) => updateA11y({ highContrast: v })}
                 />
               </div>
 
               <div className="flex items-center justify-between gap-2">
                 <div>
-                  <p className="text-[12px] font-medium text-fg">Kurangi Animasi</p>
-                  <p className="text-[11px] text-subtle">Matikan gerak transisi</p>
+                  <p className="text-[12px] font-medium text-fg">{tr(lang, "Kurangi Animasi", "Reduce Motion")}</p>
+                  <p className="text-[11px] text-subtle">{tr(lang, "Matikan gerak transisi", "Disable transitions")}</p>
                 </div>
                 <Toggle
                   checked={a11y.reduceMotion}
-                  label="Kurangi Animasi"
+                  label={tr(lang, "Kurangi Animasi", "Reduce Motion")}
                   onChange={(v) => updateA11y({ reduceMotion: v })}
                 />
               </div>
@@ -402,15 +408,17 @@ function SettingsMenu({
                   <div>
                     <p className="flex items-center gap-1.5 text-[12px] font-medium text-fg">
                       <Volume2 size={12} className="text-accent" />
-                      Bacakan Otomatis
+                      {tr(lang, "Bacakan Otomatis", "Auto Read Aloud")}
                     </p>
                     <p className="text-[11px] text-subtle">
-                      {ttsSupported ? "Suara bahasa Indonesia" : "Tidak didukung browser"}
+                      {ttsSupported
+                        ? tr(lang, "Suara asisten otomatis", "Spoken assistant replies")
+                        : tr(lang, "Tidak didukung browser", "Not supported in browser")}
                     </p>
                   </div>
                   <Toggle
                     checked={a11y.autoSpeak && ttsSupported}
-                    label="Bacakan Balasan Otomatis"
+                    label={tr(lang, "Bacakan Balasan Otomatis", "Auto Read Replies")}
                     onChange={(v) => {
                       if (!ttsSupported) return;
                       if (!v) stopSpeaking();
@@ -425,7 +433,7 @@ function SettingsMenu({
                     onClick={stopSpeaking}
                   >
                     <VolumeX size={13} />
-                    Hentikan Suara
+                    {tr(lang, "Hentikan Suara", "Stop Speaking")}
                   </button>
                 )}
               </div>
@@ -796,7 +804,10 @@ export default function AIScreen({
     const trimmedText = text.trim();
     const ocrSummary = ocrResult?.isValidReceipt && !ocrResult.fallback ? ocrResult.summary : undefined;
     const displayText =
-      trimmedText || (ocrResult?.itemGuess ? `Bukti ${ocrResult.itemGuess}` : "Mengunggah bukti transaksi");
+      trimmedText ||
+      (ocrResult?.itemGuess
+        ? tr(lang, `Bukti ${ocrResult.itemGuess}`, `Receipt for ${ocrResult.itemGuess}`)
+        : tr(lang, "Mengunggah bukti transaksi", "Uploading transaction proof"));
 
     // 1. Optimistically append user message to shared room feed so all devices see it immediately
     updateState((s) =>
@@ -822,7 +833,11 @@ export default function AIScreen({
           pushMsg(
             s,
             "assistant",
-            "Foto yang kamu unggah tidak terbaca sebagai struk pembayaran atau bukti QRIS yang valid. Coba unggah foto struk yang lebih jelas.",
+            tr(
+              lang,
+              "Foto yang kamu unggah tidak terbaca sebagai struk pembayaran atau bukti QRIS yang valid. Coba unggah foto struk yang lebih jelas.",
+              "The uploaded photo could not be read as a valid payment receipt or QRIS proof. Please upload a clearer photo.",
+            ),
           ),
         );
         return false;
@@ -843,6 +858,8 @@ export default function AIScreen({
             resolvedCost,
             proofImage,
             ocrSummary,
+            undefined,
+            lang,
           ),
         );
         return true;
@@ -1005,7 +1022,7 @@ export default function AIScreen({
             tr(
               lang,
               "Untuk menukar giliran tugas dengan aman, buka **Giliran Hari Ini** lalu gunakan menu **Tukar** pada tugas yang dimaksud.",
-              "To swap a task turn safely, open **Today's Turns** and use the **Tukar** menu on that task.",
+              "To swap a task turn safely, open **Today's Turns** and use the **Swap** menu on that task.",
             ),
             { card: { type: "chores" } },
           ),
@@ -1025,7 +1042,11 @@ export default function AIScreen({
             pushMsg(
               s,
               "assistant",
-              `Tugas **${task.name}** saat ini bukan di giliranmu. Hanya pemilik giliran atau Admin Kamar yang dapat menandainya selesai.`,
+              tr(
+                lang,
+                `Tugas **${task.name}** saat ini bukan di giliranmu. Hanya pemilik giliran atau Admin Kamar yang dapat menandainya selesai.`,
+                `**${task.name}** is not currently your turn. Only the assigned roommate or Room Admin can mark it done.`,
+              ),
             ),
           );
           return false;
@@ -1039,7 +1060,11 @@ export default function AIScreen({
             pushMsg(
               s,
               "assistant",
-              `Untuk menyelesaikan **${task.name}** (${formatRp(resolvedCost)}), kamar ini mewajibkan foto struk/QRIS yang valid (termasuk Admin Kamar). Lampirkan foto lewat ikon klip di kolom chat atau klik **Unggah Bukti**.`,
+              tr(
+                lang,
+                `Untuk menyelesaikan **${task.name}** (${formatRp(resolvedCost)}), kamar ini mewajibkan foto struk/QRIS yang valid (termasuk Admin Kamar). Lampirkan foto lewat ikon klip di kolom chat atau klik **Unggah Bukti**.`,
+                `To complete **${task.name}** (${formatRp(resolvedCost)}), this room requires a valid receipt/QRIS photo (including Room Admins). Attach a photo via the paperclip icon or click **Upload Proof**.`,
+              ),
               { card: { type: "chores" } },
             ),
           );
@@ -1058,6 +1083,7 @@ export default function AIScreen({
             proofImage ?? undefined,
             ocrSummary,
             data.reply,
+            lang,
           ),
         );
         return usedReceipt;
@@ -1071,7 +1097,11 @@ export default function AIScreen({
             pushMsg(
               s,
               "assistant",
-              "Kamar ini mewajibkan foto struk atau bukti QRIS yang valid untuk setiap catatan pengeluaran (termasuk Admin Kamar). Lampirkan foto lewat ikon klip di kolom chat atau gunakan **Catat Aktivitas**.",
+              tr(
+                lang,
+                "Kamar ini mewajibkan foto struk atau bukti QRIS yang valid untuk setiap catatan pengeluaran (termasuk Admin Kamar). Lampirkan foto lewat ikon klip di kolom chat atau gunakan **Catat Aktivitas**.",
+                "This room requires a valid receipt or QRIS photo for every expense (including Room Admins). Attach a photo via the paperclip icon or use **Log Activity**.",
+              ),
               { card: { type: "manual_cta" } },
             ),
           );
@@ -1155,7 +1185,7 @@ export default function AIScreen({
     setMobileOpen(false);
     setModal(null);
     const cur = getSnapshot() ?? state;
-    const insight = buildBudgetInsight(cur, getEffectiveNow(isAdmin).getTime());
+    const insight = buildBudgetInsight(cur, getEffectiveNow(isAdmin).getTime(), lang);
     updateState((s) => pushMsg(s, "assistant", insight, { card: { type: "budget_chart" } }));
   }
 
@@ -1192,15 +1222,28 @@ export default function AIScreen({
         getEffectiveAssignee(featuredChore, state.members, nowDate),
         state.members,
         activeMemberId,
+        lang,
       )}`
-    : "Belum ada tugas";
+    : tr(lang, "Belum ada tugas", "None yet");
 
   const activeEntries = state.expenses.filter((e) => !e.cancelled);
   const sejarahSubtitle =
-    activeEntries.length > 0 ? `${activeEntries.length} catatan` : "Belum ada catatan";
+    activeEntries.length > 0
+      ? tr(
+          lang,
+          `${activeEntries.length} catatan`,
+          `${activeEntries.length} ${activeEntries.length === 1 ? "entry" : "entries"}`,
+        )
+      : tr(lang, "Belum ada catatan", "None yet");
   const todayScheduleCount = getTodayScheduleCount(state.chores, state.members, todayStr);
-  const calendarSubtitle = `${formatShortIndoDate(todayStr)} · ${
-    todayScheduleCount > 0 ? `${todayScheduleCount} tugas hari ini` : "Tidak ada jadwal hari ini"
+  const calendarSubtitle = `${formatShortIndoDate(todayStr, lang)} · ${
+    todayScheduleCount > 0
+      ? tr(
+          lang,
+          `${todayScheduleCount} tugas hari ini`,
+          `${todayScheduleCount} ${todayScheduleCount === 1 ? "task" : "tasks"} today`,
+        )
+      : tr(lang, "Tidak ada jadwal hari ini", "No schedule today")
   }`;
   const patunganBills = activePatunganBills(state.expenses);
   const totalUnpaidShares = patunganBills.reduce((sum, b) => sum + unpaidShareCount(b), 0);
@@ -1211,10 +1254,10 @@ export default function AIScreen({
   const isOverBudget = budgetTarget > 0 && budget.total > budgetTarget;
   const budgetLabel =
     budgetTarget <= 0
-      ? "Belum diatur"
+      ? tr(lang, "Belum diatur", "Not set")
       : isOverBudget
-        ? `Lewat ${formatRp(budget.total - budgetTarget)}`
-        : `Sisa ${formatRp(budgetTarget - budget.total)}`;
+        ? tr(lang, `Lewat ${formatRp(budget.total - budgetTarget)}`, `Over ${formatRp(budget.total - budgetTarget)}`)
+        : tr(lang, `Sisa ${formatRp(budgetTarget - budget.total)}`, `Left ${formatRp(budgetTarget - budget.total)}`);
   const budgetTone =
     budgetTarget <= 0
       ? "text-muted"
@@ -1385,7 +1428,9 @@ export default function AIScreen({
                   )}
                 </>
               ) : (
-                <p className="truncate text-[13px] font-medium text-fg">Analisis &amp; Beban Tugas</p>
+                <p className="truncate text-[13px] font-medium text-fg">
+                  {tr(lang, "Analisis & Beban Tugas", "Analytics & Workload")}
+                </p>
               )}
             </div>
           </button>
@@ -1404,11 +1449,14 @@ export default function AIScreen({
                 <ReceiptText size={14} />
               </IconBadge>
               <div className="min-w-0 flex-1">
-                <p className="text-[12px] font-medium text-muted">Patungan</p>
+                <p className="text-[12px] font-medium text-muted">{tr(lang, "Patungan", "Split Bills")}</p>
                 <p className="truncate text-[13px] font-medium text-fg">
-                  {patunganBills.length} tagihan ·{" "}
+                  {patunganBills.length}{" "}
+                  {tr(lang, "tagihan", patunganBills.length === 1 ? "bill" : "bills")} ·{" "}
                   <span className={totalUnpaidShares > 0 ? "text-warn" : "text-ok"}>
-                    {totalUnpaidShares > 0 ? `${totalUnpaidShares} belum bayar` : "Lunas"}
+                    {totalUnpaidShares > 0
+                      ? tr(lang, `${totalUnpaidShares} belum bayar`, `${totalUnpaidShares} unpaid`)
+                      : tr(lang, "Lunas", "Paid")}
                   </span>
                 </p>
               </div>

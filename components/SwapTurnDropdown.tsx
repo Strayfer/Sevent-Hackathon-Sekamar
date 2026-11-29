@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { swapChore } from "@/lib/actions";
 import { getEffectiveNow } from "@/lib/clock";
+import { tr, useLang } from "@/lib/i18n";
 import { getResolvedMemberColorOption } from "@/lib/memberColors";
 import { getEffectiveAssignee } from "@/lib/rotation";
 import { updateState } from "@/lib/storage";
@@ -29,6 +30,7 @@ export default function SwapTurnDropdown({
   variant?: "ghost" | "secondary";
   disabled?: boolean;
 }) {
+  const lang = useLang();
   const [open, setOpen] = useState(false);
   const [openUp, setOpenUp] = useState(preferUp);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -69,7 +71,7 @@ export default function SwapTurnDropdown({
   }
 
   function pickMember(targetMemberId: string) {
-    updateState((s) => swapChore(s, chore.id, activeMemberId, targetMemberId, getEffectiveNow(isAdmin)));
+    updateState((s) => swapChore(s, chore.id, activeMemberId, targetMemberId, getEffectiveNow(isAdmin), undefined, lang));
     setOpen(false);
   }
 
@@ -85,23 +87,23 @@ export default function SwapTurnDropdown({
         disabled={isDisabled}
         aria-expanded={open}
         aria-haspopup="menu"
-        aria-label={`Tukar jadwal ${chore.name}`}
+        aria-label={tr(lang, `Tukar jadwal ${chore.name}`, `Swap turn for ${chore.name}`)}
         onClick={toggleMenu}
         className={triggerCls}
       >
-        <span>Tukar</span>
+        <span>{tr(lang, "Tukar", "Swap")}</span>
         <ChevronDown size={12} className={`transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
 
       {open && (
         <div
           role="menu"
-          aria-label={`Tukar ${chore.name} ke penghuni lain`}
+          aria-label={tr(lang, `Tukar ${chore.name} ke penghuni lain`, `Swap ${chore.name} to another roommate`)}
           className={`card animate-rise absolute right-0 z-40 w-44 overflow-hidden p-1.5 shadow-lg ${
             openUp ? "bottom-full mb-1.5" : "top-full mt-1.5"
           }`}
         >
-          <p className="px-2 pb-1 pt-0.5 text-[11px] font-medium text-subtle">Tukar ke:</p>
+          <p className="px-2 pb-1 pt-0.5 text-[11px] font-medium text-subtle">{tr(lang, "Tukar ke:", "Swap to:")}</p>
           <ul className="flex max-h-48 flex-col gap-0.5 overflow-y-auto">
             {others.map((m) => {
               const colorOpt = getResolvedMemberColorOption(state.members, m.id);
@@ -124,7 +126,7 @@ export default function SwapTurnDropdown({
                     <span className={`truncate font-medium ${!m.away && colorOpt ? colorOpt.textCls : ""}`}>
                       {m.name}
                     </span>
-                    {m.away && <span className="shrink-0 text-[11px] text-subtle">(Pergi)</span>}
+                    {m.away && <span className="shrink-0 text-[11px] text-subtle">({tr(lang, "Pergi", "Away")})</span>}
                   </button>
                 </li>
               );

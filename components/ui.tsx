@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import { createPortal } from "react-dom";
 import { Droplets, ListChecks, SprayCan, Trash2, X, Zap } from "lucide-react";
 import { initials } from "@/lib/format";
+import { tr, useLang } from "@/lib/i18n";
 
 /** Crisp SK brand mark using /sekamar-logo.png inside a clean circular badge */
 export function Logo({ size = 32 }: { size?: number }) {
@@ -141,6 +142,7 @@ export function Modal({
   onClose: () => void;
   children: React.ReactNode;
 }) {
+  const lang = useLang();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
@@ -172,7 +174,7 @@ export function Modal({
             type="button"
             className="btn btn-ghost btn-icon btn-sm shrink-0 rounded-full"
             onClick={onClose}
-            aria-label="Tutup"
+            aria-label={tr(lang, "Tutup", "Close")}
           >
             <X size={16} />
           </button>

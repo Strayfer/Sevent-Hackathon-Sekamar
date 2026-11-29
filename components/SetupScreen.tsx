@@ -54,7 +54,7 @@ import { getCurrentAccessToken } from "@/lib/auth";
 import { CATEGORIES, budgetSnapshot, categoryTotals } from "@/lib/budget";
 import { getEffectiveNow, getOffsetDays, getServerOffsetDays, subscribeClock } from "@/lib/clock";
 import { formatRp, parseRupiahInput, uid } from "@/lib/format";
-import { tr, useLang } from "@/lib/i18n";
+import { categoryLabel, roomTypeLabel, tr, useLang } from "@/lib/i18n";
 import { compressImage } from "@/lib/image";
 import { MEMBER_COLOR_OPTIONS, memberNameColorClass } from "@/lib/memberColors";
 import { deleteRoom, removeRoomMemberRpc, transferRoomAdminRpc } from "@/lib/roomSync";
@@ -74,6 +74,7 @@ import {
   getCurrentTutorialStep,
   getTutorialServerSnapshot,
   getTutorialSnapshot,
+  setTutorialPreviewReady,
   startTutorial,
   subscribeTutorial,
 } from "@/lib/tutorial";
@@ -194,6 +195,12 @@ export default function SetupScreen({
     });
     return () => window.cancelAnimationFrame(raf);
   }, [tutorial]);
+
+  // Notify guided tutorial whenever Mode AI preview becomes ready (auto-advances to setup-preview)
+  const hasReadyPreview = Boolean(aiPreview?.status === "ready" && aiPreview.tasks && aiPreview.tasks.length > 0);
+  useEffect(() => {
+    setTutorialPreviewReady(hasReadyPreview);
+  }, [hasReadyPreview]);
 
   const canEditRoom = !isReadOnlyDemo && (isOnboarding || isAdmin);
   const adminMember = members.find((m) => m.id === state.adminMemberId) ?? members[0] ?? null;
@@ -579,9 +586,9 @@ export default function SetupScreen({
   const isOverBudget = room.budget > 0 && bSnap.total > room.budget;
   const clampedPct = Math.max(0, Math.min(100, bSnap.pct));
   const budgetMeta = {
-    aman: { grad: "from-emerald-500 to-teal-500", cls: "bg-ok-soft text-ok", label: "Aman", Icon: CheckCircle2 },
-    hampir: { grad: "from-amber-400 to-orange-500", cls: "bg-warn-soft text-warn", label: "Hampir Penuh", Icon: AlertTriangle },
-    lewat: { grad: "from-rose-500 to-red-600", cls: "bg-bad-soft text-bad", label: "Melebihi Batas", Icon: OctagonAlert },
+    aman: { grad: "from-emerald-500 to-teal-500", cls: "bg-ok-soft text-ok", label: tr(lang, "Aman", "On Track"), Icon: CheckCircle2 },
+    hampir: { grad: "from-amber-400 to-orange-500", cls: "bg-warn-soft text-warn", label: tr(lang, "Hampir Penuh", "Almost Full"), Icon: AlertTriangle },
+    lewat: { grad: "from-rose-500 to-red-600", cls: "bg-bad-soft text-bad", label: tr(lang, "Melebihi Batas", "Over Budget"), Icon: OctagonAlert },
   }[bSnap.status];
 
   return (
@@ -765,31 +772,35 @@ export default function SetupScreen({
 
             {/* 1. UMUM */}
             {tab === "umum" && (
-              <section className="animate-rise" aria-label="Pengaturan Umum">
+              <section className="animate-rise" aria-label={tr(lang, "Pengaturan Umum", "General Settings")}>
                 <div className="border-b border-line pb-4">
-                  <h2 className="title-soft text-lg font-semibold">Umum</h2>
-                  <p className="mt-0.5 text-sm text-muted">Identitas dasar dan aturan umum kamar.</p>
+                  <h2 className="title-soft text-lg font-semibold">{tr(lang, "Umum", "General")}</h2>
+                  <p className="mt-0.5 text-sm text-muted">
+                    {tr(lang, "Identitas dasar dan aturan umum kamar.", "Basic room identity and household rules.")}
+                  </p>
                 </div>
 
                 <div className="divide-y divide-[var(--line)]">
                   <div className="flex flex-col gap-3 py-5 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
                     <div className="min-w-0">
                       <label htmlFor="room-name" className="block text-sm font-medium text-fg">
-                        Nama Kamar
+                        {tr(lang, "Nama Kamar", "Room Name")}
                       </label>
-                      <p className="mt-0.5 text-xs text-subtle">Ditampilkan di bilah samping dan sapaan asisten.</p>
+                      <p className="mt-0.5 text-xs text-subtle">
+                        {tr(lang, "Ditampilkan di bilah samping dan sapaan asisten.", "Shown in the sidebar and assistant greeting.")}
+                      </p>
                     </div>
                     <input
                       id="room-name"
                       className={`input sm:w-64 ${!canEditRoom ? "cursor-not-allowed opacity-70" : ""}`}
-                      placeholder="Contoh: Kos Melati 2B"
+                      placeholder={tr(lang, "Contoh: Kos Melati 2B", "e.g., Room 2B")}
                       value={room.name}
                       disabled={!canEditRoom}
                       onChange={(e) => patchRoom({ name: e.target.value })}
                     />
                   </div>
 
-                  {/* Optional Room Description (plaintext room passwords removed in favor of private invitations) */}
+                  {/* Optional Room Description */}
                   <div className="flex flex-col gap-3 py-5 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
                     <div className="min-w-0">
                       <label htmlFor="room-desc" className="block text-sm font-medium text-fg">
@@ -815,9 +826,13 @@ export default function SetupScreen({
 
                   <div className="flex flex-col gap-3 py-5">
                     <div>
-                      <p className="text-sm font-medium text-fg">Jenis Hunian</p>
+                      <p className="text-sm font-medium text-fg">{tr(lang, "Jenis Hunian", "Housing Type")}</p>
                       <p className="mt-0.5 text-xs text-subtle">
-                        Membantu menyediakan contoh tugas awal yang sesuai di tab Daftar Tugas.
+                        {tr(
+                          lang,
+                          "Membantu menyediakan contoh tugas awal yang sesuai di tab Daftar Tugas.",
+                          "Helps suggest starter tasks suited to your living setup.",
+                        )}
                       </p>
                     </div>
                     <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -830,58 +845,70 @@ export default function SetupScreen({
                           aria-pressed={room.type === t}
                           className={`btn btn-sm py-2 ${room.type === t ? "btn-primary" : "btn-secondary"}`}
                         >
-                          {t}
+                          {roomTypeLabel(t, lang)}
                         </button>
                       ))}
                     </div>
                   </div>
 
-                  <div data-tutorial="umum-reminder" className="divide-y divide-[var(--line)]">
-                    <div className="flex items-center justify-between gap-4 py-5">
-                      <div className="min-w-0">
-                        <label htmlFor="remind" className="flex items-center gap-2 text-sm font-medium text-fg">
-                          <Bell size={15} className="text-muted" />
-                          Pengingat Harian
-                        </label>
-                        <p className="mt-0.5 text-xs text-subtle">Jam acuan harian untuk piket bergilir.</p>
-                      </div>
-                      <input
-                        id="remind"
-                        type="time"
-                        disabled={!canEditRoom}
-                        className={`input w-32 py-1.5 ${!canEditRoom ? "cursor-not-allowed opacity-70" : ""}`}
-                        value={room.reminderTime}
-                        onChange={(e) => patchRoom({ reminderTime: e.target.value })}
-                      />
+                  <div data-tutorial="umum-reminder" className="flex items-center justify-between gap-4 py-5">
+                    <div className="min-w-0">
+                      <label htmlFor="remind" className="flex items-center gap-2 text-sm font-medium text-fg">
+                        <Bell size={15} className="text-muted" />
+                        {tr(lang, "Pengingat Harian", "Daily Reminder")}
+                      </label>
+                      <p className="mt-0.5 text-xs text-subtle">
+                        {tr(lang, "Jam acuan harian untuk piket bergilir.", "Daily reference time for rotating shifts.")}
+                      </p>
                     </div>
+                    <input
+                      id="remind"
+                      type="time"
+                      disabled={!canEditRoom}
+                      className={`input w-32 py-1.5 ${!canEditRoom ? "cursor-not-allowed opacity-70" : ""}`}
+                      value={room.reminderTime}
+                      onChange={(e) => patchRoom({ reminderTime: e.target.value })}
+                    />
+                  </div>
 
-                    <div className="flex items-center justify-between gap-4 py-5">
-                      <div className="min-w-0">
-                        <p className="text-sm font-medium text-fg">Wajibkan bukti transaksi</p>
-                        <p className="mt-0.5 text-xs text-subtle">
-                          Jika aktif, setiap catatan pengeluaran atau giliran beli wajib melampirkan foto struk / QRIS.
-                        </p>
-                      </div>
-                      <Toggle
-                        checked={room.requireTransactionProof}
-                        label="Wajibkan bukti transaksi"
-                        disabled={!canEditRoom}
-                        onChange={(v) => patchRoom({ requireTransactionProof: v })}
-                      />
+                  <div data-tutorial="umum-proof" className="flex items-center justify-between gap-4 py-5">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-fg">
+                        {tr(lang, "Wajibkan bukti transaksi", "Require transaction proof")}
+                      </p>
+                      <p className="mt-0.5 text-xs text-subtle">
+                        {tr(
+                          lang,
+                          "Jika aktif, setiap catatan pengeluaran atau giliran beli wajib melampirkan foto struk / QRIS.",
+                          "When enabled, every expense or paid turn must attach a valid receipt / QRIS photo.",
+                        )}
+                      </p>
                     </div>
+                    <Toggle
+                      checked={room.requireTransactionProof}
+                      label={tr(lang, "Wajibkan bukti transaksi", "Require transaction proof")}
+                      disabled={!canEditRoom}
+                      onChange={(v) => patchRoom({ requireTransactionProof: v })}
+                    />
                   </div>
 
                   <div className="flex items-center justify-between gap-4 py-5">
                     <div className="min-w-0">
-                      <p className="text-sm font-medium text-fg">Wajib Bukti Transfer (Patungan)</p>
+                      <p className="text-sm font-medium text-fg">
+                        {tr(lang, "Wajib Bukti Transfer (Patungan)", "Require Transfer Proof (Split Bills)")}
+                      </p>
                       <p className="mt-0.5 text-xs text-subtle">
-                        Minta unggah bukti saat menandai lunas pada tagihan patungan opsional.
+                        {tr(
+                          lang,
+                          "Minta unggah bukti saat menandai lunas pada tagihan patungan opsional.",
+                          "Ask for proof upload when marking optional split bills as paid.",
+                        )}
                       </p>
                     </div>
                     <Toggle
                       checked={room.requireProof}
                       disabled={!canEditRoom}
-                      label="Wajib Bukti Transfer"
+                      label={tr(lang, "Wajib Bukti Transfer", "Require Transfer Proof")}
                       onChange={(v) => patchRoom({ requireProof: v })}
                     />
                   </div>
@@ -1171,13 +1198,16 @@ export default function SetupScreen({
 
             {/* 3. TUGAS & GILIRAN (Mode AI Default + Manual) */}
             {tab === "tugas" && (
-              <section className="animate-rise" aria-label="Pengaturan Tugas dan Giliran">
+              <section className="animate-rise" aria-label={tr(lang, "Pengaturan Tugas dan Giliran", "Tasks and Turns Settings")}>
                 <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-4">
                   <div>
-                    <h2 className="title-soft text-lg font-semibold">Tugas &amp; Giliran</h2>
+                    <h2 className="title-soft text-lg font-semibold">{tr(lang, "Tugas & Giliran", "Tasks & Turns")}</h2>
                     <p className="mt-0.5 text-sm text-muted">
-                      Atur setiap tugas sebagai <strong>Piket Bergilir</strong>,{" "}
-                      <strong>Tugas Rutin</strong>, atau <strong>Giliran Beli</strong>.
+                      {tr(lang, "Atur setiap tugas sebagai ", "Configure each task as a ")}
+                      <strong>{tr(lang, "Piket Bergilir", "Rotating Shift")}</strong>,{" "}
+                      <strong>{tr(lang, "Tugas Rutin", "Recurring Task")}</strong>
+                      {tr(lang, ", atau ", ", or ")}
+                      <strong>{tr(lang, "Giliran Beli", "Purchase Turn")}</strong>.
                     </p>
                   </div>
 
@@ -1186,7 +1216,7 @@ export default function SetupScreen({
                       data-tutorial="setup-mode-switch"
                       className="inline-flex rounded-xl border border-line bg-surface2 p-1"
                       role="tablist"
-                      aria-label="Mode pengaturan tugas"
+                      aria-label={tr(lang, "Mode pengaturan tugas", "Task setup mode")}
                     >
                       <button
                         type="button"
@@ -1230,9 +1260,11 @@ export default function SetupScreen({
                             {tr(lang, "Jelaskan rencana tugas & aturan kamarmu", "Describe your room tasks & rules")}
                           </p>
                           <p className="mt-1 text-xs leading-relaxed text-muted">
-                            Tulis saja dalam bahasa sehari-hari. AI akan menyusun jadwal, membagi giliran awal secara
-                            adil ke semua penghuni ({members.filter((m) => !m.away).length} aktif), serta mengatur
-                            budget atau aturan bukti jika disebutkan.
+                            {tr(
+                              lang,
+                              `Tulis saja dalam bahasa sehari-hari. AI akan menyusun jadwal, membagi giliran awal secara adil ke semua penghuni (${members.filter((m) => !m.away).length} aktif), serta mengatur budget atau aturan bukti jika disebutkan.`,
+                              `Write in everyday language. The AI will build your schedule, split starting turns fairly across all active roommates (${members.filter((m) => !m.away).length} active), and configure budget or proof rules if mentioned.`,
+                            )}
                           </p>
                         </div>
                         {(aiMessages.length > 0 || aiPreview) && (
@@ -1243,14 +1275,16 @@ export default function SetupScreen({
                             disabled={aiBusy}
                           >
                             <RefreshCw size={12} />
-                            Mulai ulang
+                            {tr(lang, "Mulai ulang", "Start over")}
                           </button>
                         )}
                       </div>
 
                       {aiMessages.length === 0 && (
-                        <div data-tutorial="setup-examples" className="mt-3">
-                          <p className="mb-1.5 text-[11px] font-medium text-subtle">Contoh cepat:</p>
+                        <div className="mt-3">
+                          <p className="mb-1.5 text-[11px] font-medium text-subtle">
+                            {tr(lang, "Contoh cepat:", "Quick examples:")}
+                          </p>
                           <div className="flex flex-wrap gap-1.5">
                             {AI_SETUP_EXAMPLES.map((ex) => (
                               <button
@@ -1279,7 +1313,7 @@ export default function SetupScreen({
                               }`}
                             >
                               <span className="mb-0.5 block text-[10.5px] font-medium text-subtle">
-                                {msg.role === "user" ? "Rencana Admin" : "Sekamar AI"}
+                                {msg.role === "user" ? tr(lang, "Rencana Admin", "Admin Plan") : "Sekamar AI"}
                               </span>
                               {msg.content}
                             </div>
@@ -1295,6 +1329,7 @@ export default function SetupScreen({
                         }}
                       >
                         <textarea
+                          data-tutorial="setup-ai-input"
                           rows={3}
                           value={aiPrompt}
                           disabled={aiBusy}
@@ -1307,16 +1342,28 @@ export default function SetupScreen({
                           }}
                           placeholder={
                             isAwaitingClarification
-                              ? "Tulis jawaban singkat untuk pertanyaan AI di atas..."
+                              ? tr(
+                                  lang,
+                                  "Tulis jawaban singkat untuk pertanyaan AI di atas...",
+                                  "Type a brief answer to the AI's question above...",
+                                )
                               : aiPreview
-                                ? "Ingin ubah nominal atau jadwal? Contoh: \"galonnya 25rb, token 150rb\" atau \"piket sampah 3 hari\"..."
-                                : "Contoh: Buang sampah piket 7 hari, sapu & pel tiap 3 hari, beli galon 20rb, budget bulanan 400rb, wajib bukti struk..."
+                                ? tr(
+                                    lang,
+                                    "Ingin ubah nominal atau jadwal? Contoh: \"galonnya 25rb, token 150rb\" atau \"piket sampah 3 hari\"...",
+                                    "Want to adjust amounts or cadence? e.g. \"water 25k, electricity 150k\" or \"trash shift 3 days\"...",
+                                  )
+                                : tr(
+                                    lang,
+                                    "Contoh: Buang sampah piket 7 hari, sapu & pel tiap 3 hari, beli galon 20rb, budget bulanan 400rb, wajib bukti struk...",
+                                    "e.g., Trash rotating shift 7 days, sweep & mop every 3 days, buy water 20k, monthly budget 400k, require receipt proof...",
+                                  )
                           }
                           className="input resize-none py-2.5 text-sm leading-relaxed"
                         />
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="text-[11.5px] text-subtle">
-                            Enter untuk kirim · Shift+Enter untuk baris baru
+                            {tr(lang, "Enter untuk kirim · Shift+Enter untuk baris baru", "Enter to send · Shift+Enter for new line")}
                           </span>
                           <button
                             type="submit"
@@ -1325,12 +1372,12 @@ export default function SetupScreen({
                           >
                             {aiBusy ? <Loader2 size={14} className="animate-spin" /> : <Send size={13} />}
                             {aiBusy
-                              ? "Menyusun jadwal…"
+                              ? tr(lang, "Menyusun jadwal…", "Building schedule…")
                               : isAwaitingClarification
-                                ? "Kirim Jawaban"
+                                ? tr(lang, "Kirim Jawaban", "Send Answer")
                                 : aiPreview
-                                  ? "Perbarui Jadwal"
-                                  : "Buat Jadwal dengan AI"}
+                                  ? tr(lang, "Perbarui Jadwal", "Update Schedule")
+                                  : tr(lang, "Buat Jadwal dengan AI", "Generate Schedule with AI")}
                           </button>
                         </div>
                       </form>
@@ -1351,7 +1398,7 @@ export default function SetupScreen({
                               className="inline-flex shrink-0 items-center gap-1 rounded-md bg-surface px-2.5 py-1 text-[11.5px] font-medium text-fg ring-1 ring-inset ring-[var(--line)] transition-colors hover:bg-surface2"
                             >
                               <RefreshCw size={11} />
-                              Coba Lagi
+                              {tr(lang, "Coba Lagi", "Retry")}
                             </button>
                           )}
                         </div>
@@ -1359,11 +1406,15 @@ export default function SetupScreen({
                     </div>
 
                     {aiPreview?.status === "ready" && aiPreview.tasks && aiPreview.tasks.length > 0 && (
-                      <div className="rounded-xl border border-line bg-surface p-4">
+                      <div data-tutorial="setup-preview" className="rounded-xl border border-line bg-surface p-4">
                         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
                           <div>
                             <h3 className="text-sm font-semibold text-fg">
-                              Pratinjau Jadwal &amp; Pembagian Giliran ({aiPreview.tasks.length} tugas)
+                              {tr(
+                                lang,
+                                `Pratinjau Jadwal & Pembagian Giliran (${aiPreview.tasks.length} tugas)`,
+                                `Schedule & Turn Preview (${aiPreview.tasks.length} ${aiPreview.tasks.length === 1 ? "task" : "tasks"})`,
+                              )}
                             </h3>
                             {aiPreview.summary && (
                               <p className="mt-0.5 text-xs text-muted">{aiPreview.summary}</p>
@@ -1374,12 +1425,13 @@ export default function SetupScreen({
                               <span className="rp rounded-full bg-surface2 px-2.5 py-0.5 text-[11px] font-medium text-prose ring-1 ring-inset ring-[var(--line)]">
                                 {aiPreview.monthlyBudget > 0
                                   ? `Budget: ${formatRp(aiPreview.monthlyBudget)}`
-                                  : "Tanpa batas budget"}
+                                  : tr(lang, "Tanpa batas budget", "No budget cap")}
                               </span>
                             )}
                             {typeof aiPreview.requireProof === "boolean" && (
                               <span className="rounded-full bg-surface2 px-2.5 py-0.5 text-[11px] font-medium text-prose ring-1 ring-inset ring-[var(--line)]">
-                                Bukti transaksi: {aiPreview.requireProof ? "Wajib" : "Opsional"}
+                                {tr(lang, "Bukti transaksi:", "Transaction proof:")}{" "}
+                                {aiPreview.requireProof ? tr(lang, "Wajib", "Required") : tr(lang, "Opsional", "Optional")}
                               </span>
                             )}
                           </div>
@@ -1394,10 +1446,10 @@ export default function SetupScreen({
                               .join(" → ");
                             const cadence =
                               t.mode === "shift"
-                                ? `Piket Bergilir · ${t.durationDays} hari`
+                                ? tr(lang, `Piket Bergilir · ${t.durationDays} hari`, `Rotating Shift · ${t.durationDays}d`)
                                 : t.mode === "interval"
-                                  ? `Tugas Rutin · Tiap ${t.intervalDays} hari`
-                                  : "Giliran Beli";
+                                  ? tr(lang, `Tugas Rutin · Tiap ${t.intervalDays} hari`, `Recurring Task · Every ${t.intervalDays}d`)
+                                  : tr(lang, "Giliran Beli", "Purchase Turn");
                             return (
                               <li key={`${t.name}-${idx}`} className="flex flex-wrap items-center justify-between gap-2 py-3">
                                 <div className="min-w-0 flex-1">
@@ -1410,16 +1462,16 @@ export default function SetupScreen({
                                           : "bg-surface2 text-subtle"
                                       }`}
                                     >
-                                      {t.cost > 0 ? formatRp(t.cost) : "Gratis"}
+                                      {t.cost > 0 ? formatRp(t.cost) : tr(lang, "Gratis", "Free")}
                                     </span>
                                   </div>
                                   <p className="mt-0.5 text-xs text-muted">
                                     {cadence}
-                                    {orderNames ? ` · Urutan: ${orderNames}` : ""}
+                                    {orderNames ? ` · ${tr(lang, "Urutan:", "Order:")} ${orderNames}` : ""}
                                   </p>
                                 </div>
                                 <span className="shrink-0 rounded-full bg-ok-soft px-2.5 py-1 text-xs font-medium text-ok">
-                                  Mulai: {starter}
+                                  {tr(lang, "Mulai:", "Starts:")} {starter}
                                 </span>
                               </li>
                             );
@@ -1429,7 +1481,11 @@ export default function SetupScreen({
                         {aiApplied && (
                           <p className="mt-3 flex items-center gap-1.5 rounded-lg bg-ok-soft px-3 py-2 text-xs font-medium text-ok">
                             <CheckCircle2 size={14} className="shrink-0" />
-                            Pengaturan tugas berhasil diterapkan dan disinkronkan ke kamar.
+                            {tr(
+                              lang,
+                              "Pengaturan tugas berhasil diterapkan dan disinkronkan ke kamar.",
+                              "Task setup applied and synced to the room.",
+                            )}
                           </p>
                         )}
 
@@ -1440,7 +1496,7 @@ export default function SetupScreen({
                             onClick={() => applyGeneratedSetup(true)}
                           >
                             <SlidersHorizontal size={13} />
-                            Ubah di Manual
+                            {tr(lang, "Ubah di Manual", "Edit in Manual")}
                           </button>
                           <button
                             type="button"
@@ -1448,7 +1504,7 @@ export default function SetupScreen({
                             onClick={() => applyGeneratedSetup(false)}
                           >
                             <Check size={14} />
-                            Terapkan ke Kamar
+                            {tr(lang, "Terapkan ke Kamar", "Apply to Room")}
                           </button>
                         </div>
                       </div>
@@ -1457,14 +1513,18 @@ export default function SetupScreen({
                     {chores.length > 0 && !aiPreview && (
                       <div className="flex items-center justify-between rounded-xl border border-line bg-surface px-3.5 py-2.5 text-xs text-muted">
                         <span>
-                          Saat ini kamar memiliki <strong className="text-fg">{chores.length} tugas</strong> aktif.
+                          {tr(lang, "Saat ini kamar memiliki ", "This room currently has ")}
+                          <strong className="text-fg">
+                            {chores.length} {tr(lang, "tugas", chores.length === 1 ? "task" : "tasks")}
+                          </strong>
+                          {tr(lang, " aktif.", " active.")}
                         </span>
                         <button
                           type="button"
                           className="font-medium text-accent hover:underline"
                           onClick={() => setSetupMode("manual")}
                         >
-                          Lihat &amp; edit manual
+                          {tr(lang, "Lihat & edit manual", "View & edit manually")}
                         </button>
                       </div>
                     )}
@@ -1490,7 +1550,7 @@ export default function SetupScreen({
                       const safeInterval = clampDays(c.intervalDays, 1);
                       const order = getValidOrder(c, members);
                       const effId = getEffectiveAssignee(c, members, nowDate);
-                      const previewLine = buildSchedulePreview(c, members, nowDate);
+                      const previewLine = buildSchedulePreview(c, members, nowDate, lang);
                       return (
                         <div key={c.id} className="flex flex-col gap-3.5 py-5">
                           <div className="flex flex-wrap items-center gap-2">
@@ -1500,20 +1560,20 @@ export default function SetupScreen({
                               }`}
                               value={c.name}
                               disabled={!canEditRoom}
-                              aria-label="Nama tugas"
-                              placeholder="Nama tugas"
+                              aria-label={tr(lang, "Nama tugas", "Task name")}
+                              placeholder={tr(lang, "Nama tugas", "Task name")}
                               onChange={(e) => patchChoreSafe(c.id, { name: e.target.value })}
                             />
                             <select
                               className={`input w-[10.5rem] py-1.5 ${!canEditRoom ? "cursor-not-allowed opacity-70" : ""}`}
                               value={c.mode}
                               disabled={!canEditRoom}
-                              aria-label="Mode giliran"
+                              aria-label={tr(lang, "Mode giliran", "Turn mode")}
                               onChange={(e) => switchChoreMode(c, e.target.value as ChoreMode)}
                             >
-                              <option value="shift">Piket Bergilir</option>
-                              <option value="interval">Tugas Rutin</option>
-                              <option value="event">Giliran Beli</option>
+                              <option value="shift">{tr(lang, "Piket Bergilir", "Rotating Shift")}</option>
+                              <option value="interval">{tr(lang, "Tugas Rutin", "Recurring Task")}</option>
+                              <option value="event">{tr(lang, "Giliran Beli", "Purchase Turn")}</option>
                             </select>
                             {canEditRoom && (
                               <button
@@ -1693,7 +1753,9 @@ export default function SetupScreen({
                           {/* Optional Cost & Category */}
                           <div className="flex flex-col gap-2">
                             <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="text-xs font-medium text-muted">Perkiraan Biaya (Opsional)</span>
+                              <span className="text-xs font-medium text-muted">
+                                {tr(lang, "Perkiraan Biaya (Opsional)", "Estimated Cost (Optional)")}
+                              </span>
                               <span
                                 className={`rp rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
                                   cost > 0
@@ -1701,7 +1763,7 @@ export default function SetupScreen({
                                     : "bg-surface2 text-subtle ring-1 ring-inset ring-[var(--line)]"
                                 }`}
                               >
-                                {choreCostLabel(c)}
+                                {choreCostLabel(c, lang)}
                               </span>
                             </div>
                             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -1710,23 +1772,23 @@ export default function SetupScreen({
                                 <input
                                   inputMode="numeric"
                                   disabled={!canEditRoom}
-                                  aria-label={`Biaya tugas untuk ${c.name}`}
+                                  aria-label={tr(lang, `Biaya tugas untuk ${c.name}`, `Task cost for ${c.name}`)}
                                   className="input-bare rp"
                                   value={cost ? formatRp(cost).replace("Rp ", "") : ""}
-                                  placeholder="0 (gratis)"
+                                  placeholder={tr(lang, "0 (gratis)", "0 (free)")}
                                   onChange={(e) => patchChoreSafe(c.id, { cost: parseRupiahInput(e.target.value) })}
                                 />
                               </div>
                               <select
                                 className={`input py-1.5 ${!canEditRoom ? "cursor-not-allowed opacity-70" : ""}`}
                                 disabled={!canEditRoom}
-                                aria-label={`Kategori biaya untuk ${c.name}`}
+                                aria-label={tr(lang, `Kategori biaya untuk ${c.name}`, `Cost category for ${c.name}`)}
                                 value={c.category ?? "Lainnya"}
                                 onChange={(e) => patchChoreSafe(c.id, { category: e.target.value as Category })}
                               >
                                 {CATEGORIES.map((cat) => (
                                   <option key={cat} value={cat}>
-                                    Kategori: {cat}
+                                    {tr(lang, "Kategori:", "Category:")} {categoryLabel(cat, lang)}
                                   </option>
                                 ))}
                               </select>
@@ -1780,26 +1842,36 @@ export default function SetupScreen({
 
             {/* 4. BUDGET (Master Toggle + Dedicated Editor + Status + Category Breakdown) */}
             {tab === "budget" && (
-              <section className="animate-rise" aria-label="Pengaturan Budget Bulanan">
+              <section className="animate-rise" aria-label={tr(lang, "Pengaturan Budget Bulanan", "Monthly Budget Settings")}>
                 <div className="border-b border-line pb-4">
-                  <h2 className="title-soft text-lg font-semibold">Budget Bulanan</h2>
+                  <h2 className="title-soft text-lg font-semibold">{tr(lang, "Budget Bulanan", "Monthly Budget")}</h2>
                   <p className="mt-0.5 text-sm text-muted">
-                    Atur batas pengeluaran kamar bulan ini dan pantau rincian pemakaian per kategori.
+                    {tr(
+                      lang,
+                      "Atur batas pengeluaran kamar bulan ini dan pantau rincian pemakaian per kategori.",
+                      "Set this month's room spending cap and track usage by category.",
+                    )}
                   </p>
                 </div>
 
                 {/* Master Admin-only toggle at the very top of Budget tab */}
                 <div className="flex items-center justify-between gap-4 border-b border-line py-5">
                   <div className="min-w-0">
-                    <p className="text-sm font-medium text-fg">Aktifkan Budget Bulanan</p>
+                    <p className="text-sm font-medium text-fg">
+                      {tr(lang, "Aktifkan Budget Bulanan", "Enable Monthly Budget")}
+                    </p>
                     <p className="mt-0.5 text-xs text-subtle">
-                      Matikan jika kamar tidak menggunakan fitur batas budget bulanan.
+                      {tr(
+                        lang,
+                        "Matikan jika kamar tidak menggunakan fitur batas budget bulanan.",
+                        "Turn off if your room does not track a monthly budget cap.",
+                      )}
                     </p>
                   </div>
                   <Toggle
                     checked={room.budgetEnabled}
                     disabled={!canEditRoom}
-                    label="Aktifkan Budget Bulanan"
+                    label={tr(lang, "Aktifkan Budget Bulanan", "Enable Monthly Budget")}
                     onChange={(v) => patchRoom({ budgetEnabled: v })}
                   />
                 </div>
@@ -1809,7 +1881,11 @@ export default function SetupScreen({
                     data-tutorial="budget-cap"
                     className="mt-5 rounded-2xl border border-line bg-surface2 px-4 py-4 text-sm text-muted"
                   >
-                    Fitur budget sedang dinonaktifkan untuk kamar ini.
+                    {tr(
+                      lang,
+                      "Fitur budget sedang dinonaktifkan untuk kamar ini.",
+                      "Monthly budget tracking is disabled for this room.",
+                    )}
                   </p>
                 ) : (
                   <>
@@ -1818,7 +1894,9 @@ export default function SetupScreen({
                       {room.budget > 0 ? (
                         <div>
                           <div className="flex items-center justify-between gap-2">
-                            <p className="text-xs text-subtle">Status budget bulan ini</p>
+                            <p className="text-xs text-subtle">
+                              {tr(lang, "Status budget bulan ini", "This month's budget status")}
+                            </p>
                             <span
                               className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${budgetMeta.cls}`}
                             >
@@ -1833,13 +1911,27 @@ export default function SetupScreen({
                               }`}
                             >
                               {isOverBudget
-                                ? `Lewat ${formatRp(bSnap.total - room.budget)}`
-                                : `Sisa ${formatRp(room.budget - bSnap.total)}`}
+                                ? tr(
+                                    lang,
+                                    `Lewat ${formatRp(bSnap.total - room.budget)}`,
+                                    `Over by ${formatRp(bSnap.total - room.budget)}`,
+                                  )
+                                : tr(
+                                    lang,
+                                    `Sisa ${formatRp(room.budget - bSnap.total)}`,
+                                    `${formatRp(room.budget - bSnap.total)} left`,
+                                  )}
                             </p>
-                            <span className="rp text-sm font-medium text-muted">{bSnap.pct}% terpakai</span>
+                            <span className="rp text-sm font-medium text-muted">
+                              {bSnap.pct}% {tr(lang, "terpakai", "used")}
+                            </span>
                           </div>
                           <p className="rp mt-1 text-xs text-subtle">
-                            Terpakai {formatRp(bSnap.total)} dari {formatRp(room.budget)}
+                            {tr(
+                              lang,
+                              `Terpakai ${formatRp(bSnap.total)} dari ${formatRp(room.budget)}`,
+                              `Spent ${formatRp(bSnap.total)} of ${formatRp(room.budget)}`,
+                            )}
                           </p>
                           <div
                             className="mt-2.5 h-2 overflow-hidden rounded-full bg-surface"
@@ -1856,22 +1948,28 @@ export default function SetupScreen({
                         </div>
                       ) : (
                         <div>
-                          <p className="text-xs text-subtle">Budget bulanan belum diatur</p>
+                          <p className="text-xs text-subtle">
+                            {tr(lang, "Budget bulanan belum diatur", "Monthly budget not set yet")}
+                          </p>
                           <p className="rp mt-0.5 text-lg font-semibold text-fg">
-                            Terpakai bulan ini: {formatRp(bSnap.total)}
+                            {tr(lang, "Terpakai bulan ini:", "Spent this month:")} {formatRp(bSnap.total)}
                           </p>
                         </div>
                       )}
                     </div>
 
-                    {/* Monthly Cap Editor with explicit Simpan button */}
+                    {/* Monthly Cap Editor with explicit Save button */}
                     <div className="divide-y divide-[var(--line)]">
                       <div data-tutorial="budget-cap" className="py-5">
                         <label htmlFor="budget-cap" className="block text-sm font-medium text-fg">
-                          Batas Budget Bulanan (Opsional)
+                          {tr(lang, "Batas Budget Bulanan (Opsional)", "Monthly Budget Cap (Optional)")}
                         </label>
                         <p className="mt-0.5 text-xs text-subtle">
-                          Isi 0 atau kosongkan jika kamar tidak menggunakan batas budget bulanan.
+                          {tr(
+                            lang,
+                            "Isi 0 atau kosongkan jika kamar tidak menggunakan batas budget bulanan.",
+                            "Enter 0 or leave blank if your room does not use a monthly budget cap.",
+                          )}
                         </p>
                         <div className="mt-3 flex gap-2">
                           <div className={`input-group flex-1 ${!canEditRoom ? "opacity-70" : ""}`}>
@@ -1893,20 +1991,22 @@ export default function SetupScreen({
                             onClick={saveBudget}
                           >
                             {budgetSaved ? <Check size={14} /> : null}
-                            {budgetSaved ? "Tersimpan" : "Simpan"}
+                            {budgetSaved ? tr(lang, "Tersimpan", "Saved") : tr(lang, "Simpan", "Save")}
                           </button>
                         </div>
                       </div>
 
                       {/* 5-Category Breakdown */}
                       <div className="py-5">
-                        <p className="mb-2.5 text-sm font-medium text-fg">Rincian per Kategori (Bulan Ini)</p>
+                        <p className="mb-2.5 text-sm font-medium text-fg">
+                          {tr(lang, "Rincian per Kategori (Bulan Ini)", "Breakdown by Category (This Month)")}
+                        </p>
                         <ul className="divide-y divide-[var(--line)] rounded-xl border border-line bg-surface px-3.5">
                           {CATEGORIES.map((cat) => (
                             <li key={cat} className="flex items-center justify-between py-2.5 text-[13.5px]">
                               <span className="flex items-center gap-2 text-muted">
                                 {CAT_ICON[cat]}
-                                {cat}
+                                {categoryLabel(cat, lang)}
                               </span>
                               <span className="rp font-medium text-fg">{formatRp(catTotals[cat])}</span>
                             </li>

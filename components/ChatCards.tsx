@@ -21,7 +21,7 @@ import { ConfirmPaidChoreModal, ManualModal, PatunganPayModal } from "./Modals";
 import { ProofLightbox, formatProofTimestamp } from "./ProofUI";
 import { CATEGORIES, budgetSnapshot, categoryTotals, currentMonthExpenses } from "@/lib/budget";
 import { getEffectiveNow, getOffsetDays, setOffsetDays } from "@/lib/clock";
-import { tr, useLang } from "@/lib/i18n";
+import { categoryLabel, tr, useLang } from "@/lib/i18n";
 import {
   choreCostLabel,
   choreModeLabel,
@@ -43,8 +43,8 @@ import { buildWhatsAppDeepLink, formatDailyBriefingWhatsApp } from "@/lib/share"
 import { updateState } from "@/lib/storage";
 import type { AppState, Category, ChatCard, Chore, Expense, PatunganShare } from "@/lib/types";
 
-const nm = (s: AppState, id: string | null | undefined) =>
-  s.members.find((m) => m.id === id)?.name ?? "Penghuni";
+const nm = (s: AppState, id: string | null | undefined, fallback = "Penghuni") =>
+  s.members.find((m) => m.id === id)?.name ?? fallback;
 
 const CATEGORY_HEX: Record<Category, string> = {
   Air: "#0ea5e9",
@@ -90,7 +90,7 @@ export function BudgetChartCard({
       return CATEGORIES.filter((cat) => catTotals[cat] > 0)
         .map((cat) => ({
           id: cat,
-          label: cat,
+          label: categoryLabel(cat, lang),
           amount: catTotals[cat],
           pct: Math.round((catTotals[cat] / total) * 100),
           hex: CATEGORY_HEX[cat],
@@ -107,7 +107,7 @@ export function BudgetChartCard({
         const member = state.members.find((m) => m.id === memberId);
         return {
           id: memberId,
-          label: member?.name ?? "Penghuni",
+          label: member?.name ?? tr(lang, "Penghuni", "Roommate"),
           amount,
           pct: Math.round((amount / total) * 100),
           hex: memberChartHex(member, idx, state.members),
@@ -209,16 +209,27 @@ export function BudgetChartCard({
       {/* Donut Chart + Legend OR Clean Empty State */}
       {total <= 0 ? (
         <div className="mt-3 rounded-xl border border-dashed border-line bg-surface2/60 px-4 py-6 text-center">
-          <p className="text-[13px] font-medium text-muted">Belum ada pengeluaran tercatat bulan ini</p>
+          <p className="text-[13px] font-medium text-muted">
+            {tr(lang, "Belum ada pengeluaran tercatat bulan ini", "No expenses recorded this month yet")}
+          </p>
           <p className="mt-1 text-xs text-subtle">
-            Selesaikan tugas berbayar atau catat transaksi untuk melihat rincian grafik otomatis.
+            {tr(
+              lang,
+              "Selesaikan tugas berbayar atau catat transaksi untuk melihat rincian grafik otomatis.",
+              "Complete paid tasks or log expenses to see the chart breakdown automatically.",
+            )}
           </p>
         </div>
       ) : (
         <div className="mt-3.5 flex flex-col items-center gap-4 sm:flex-row sm:items-center">
           {/* Pure-SVG Interactive Donut */}
           <div className="relative h-40 w-40 shrink-0">
-            <svg viewBox="0 0 160 160" className="h-full w-full -rotate-90" role="img" aria-label="Diagram donat pengeluaran">
+            <svg
+              viewBox="0 0 160 160"
+              className="h-full w-full -rotate-90"
+              role="img"
+              aria-label={tr(lang, "Diagram donat pengeluaran", "Spending donut chart")}
+            >
               <circle
                 cx="80"
                 cy="80"
@@ -254,7 +265,7 @@ export function BudgetChartCard({
             </svg>
             <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-4 text-center">
               <span className="max-w-full truncate text-[10.5px] font-medium text-subtle">
-                {activeSlice ? activeSlice.label : "Total Bulan Ini"}
+                {activeSlice ? activeSlice.label : tr(lang, "Total Bulan Ini", "This Month Total")}
               </span>
               <span className="rp mt-0.5 text-[13px] font-semibold leading-tight text-fg">
                 {formatRp(activeSlice ? activeSlice.amount : total)}
@@ -343,12 +354,15 @@ export function ChoreActionButtons({
       <div className="flex shrink-0 items-center gap-1.5">
         <button
           type="button"
+          data-tutorial={hasCost ? "proof-upload" : undefined}
           className={`btn btn-sm h-8 text-[12.5px] ${primaryBtn ? "btn-primary" : "btn-secondary"}`}
           disabled={!effId}
           onClick={() =>
             hasCost
               ? setConfirming(true)
-              : updateState((s) => doneChore(s, chore.id, activeMemberId, undefined, undefined, getEffectiveNow(isAdmin)))
+              : updateState((s) =>
+                  doneChore(s, chore.id, activeMemberId, undefined, undefined, getEffectiveNow(isAdmin), undefined, undefined, undefined, undefined, lang),
+                )
           }
           aria-label={
             hasCost
@@ -423,7 +437,7 @@ export default function ChatCardView({
             onClick={() => setManual(true)}
           >
             <Plus size={14} />
-            Catat Aktivitas
+            {tr(lang, "Catat Aktivitas", "Log Activity")}
           </button>
         </div>
         {manual && <ManualModal state={state} activeMemberId={activeMemberId} onClose={() => setManual(false)} />}
@@ -440,7 +454,7 @@ export default function ChatCardView({
           onClick={() => onOpenCalendar?.()}
         >
           <CalendarDays size={14} />
-          Buka Kalender
+          {tr(lang, "Buka Kalender", "Open Calendar")}
         </button>
       </div>
     );
@@ -451,21 +465,24 @@ export default function ChatCardView({
     if (!e) {
       return (
         <div className="mt-3 border-t border-line pt-2.5 text-[12px] text-subtle">
-          Catatan dibatalkan dan dihapus dari Sejarah.
+          {tr(lang, "Catatan dibatalkan dan dihapus dari Sejarah.", "Entry cancelled and removed from History.")}
         </div>
       );
     }
     const proofSrc = e.proofImageUrl ?? e.proofImage;
+    const roommateFallback = tr(lang, "Penghuni", "Roommate");
     return (
       <>
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3 text-[13px]">
           <div className={`min-w-0 flex-1 ${e.cancelled ? "text-subtle line-through" : ""}`}>
             <span className="font-medium text-fg">{e.title}</span>
             <span className="text-subtle"> · </span>
-            <span className="rp font-medium text-fg">{e.amount > 0 ? formatRp(e.amount) : "Gratis"}</span>
+            <span className="rp font-medium text-fg">
+              {e.amount > 0 ? formatRp(e.amount) : tr(lang, "Gratis", "Free")}
+            </span>
             <span className="text-[12.5px] text-subtle">
               {" "}
-              ({e.category} ·{" "}
+              ({categoryLabel(e.category, lang)} ·{" "}
               <span
                 className={
                   memberNameColorClass(state.members, e.paidBy, "")
@@ -473,7 +490,7 @@ export default function ChatCardView({
                     : undefined
                 }
               >
-                {nm(state, e.paidBy)}
+                {nm(state, e.paidBy, roommateFallback)}
               </span>
               )
             </span>
@@ -486,39 +503,41 @@ export default function ChatCardView({
                     src: proofSrc,
                     title: e.title,
                     amount: e.amount,
-                    uploaderName: nm(state, e.paidBy),
-                    timestamp: formatProofTimestamp(e.createdAt),
+                    uploaderName: nm(state, e.paidBy, roommateFallback),
+                    timestamp: formatProofTimestamp(e.createdAt, lang),
                     aiStatus: e.ocrSummary,
                   })
                 }
               >
                 <ImageIcon size={11} />
-                Lihat Bukti
+                {tr(lang, "Lihat Bukti", "View Proof")}
               </button>
             ) : e.amount > 0 ? (
-              <span className="ml-2 rounded-full bg-surface2 px-2 py-0.5 text-[10.5px] text-subtle">Tanpa bukti</span>
+              <span className="ml-2 rounded-full bg-surface2 px-2 py-0.5 text-[10.5px] text-subtle">
+                {tr(lang, "Tanpa bukti", "No proof")}
+              </span>
             ) : (
               e.receipt && (
                 <span className="text-[12px] text-subtle">
                   {" "}
-                  · bukti <span className="rp">{shortHash(e.receipt.hash)}</span>
+                  · {tr(lang, "bukti", "proof")} <span className="rp">{shortHash(e.receipt.hash)}</span>
                 </span>
               )
             )}
           </div>
           {e.cancelled ? (
-            <span className="text-[12px] text-subtle">Dibatalkan</span>
+            <span className="text-[12px] text-subtle">{tr(lang, "Dibatalkan", "Cancelled")}</span>
           ) : !readOnly && (isAdmin || e.paidBy === activeMemberId) ? (
             <button
               type="button"
               className="btn btn-secondary btn-sm h-8 text-[12.5px]"
               onClick={() => {
                 if (readOnly || (!isAdmin && e.paidBy !== activeMemberId)) return;
-                updateState((s) => cancelEntry(s, e.id, activeMemberId));
+                updateState((s) => cancelEntry(s, e.id, activeMemberId, lang));
               }}
             >
               <Undo2 size={13} />
-              Batalkan
+              {tr(lang, "Batalkan", "Undo")}
             </button>
           ) : null}
         </div>
@@ -600,12 +619,12 @@ export default function ChatCardView({
               <h4 className="text-[13.5px] font-semibold leading-tight text-fg">
                 {tr(lang, "Giliran Hari Ini", "Today's Turns")}
               </h4>
-              <p className="text-[11.5px] text-muted">{formatLongIndoDate(todayStr)}</p>
+              <p className="text-[11.5px] text-muted">{formatLongIndoDate(todayStr, lang)}</p>
             </div>
           </div>
           {state.chores.length > 0 && (
             <span className="rp rounded-full border border-line bg-surface px-2.5 py-0.5 text-[11px] font-medium text-muted">
-              {state.chores.length} {tr(lang, "tugas", "tasks")}
+              {state.chores.length} {tr(lang, "tugas", state.chores.length === 1 ? "task" : "tasks")}
             </span>
           )}
         </div>
@@ -666,11 +685,11 @@ export default function ChatCardView({
                           <p className="text-[13px] font-medium leading-snug text-fg sm:text-[13.5px]">{c.name}</p>
                           {hasCost && (
                             <span className="rp rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent">
-                              {choreCostLabel(c)}
+                              {choreCostLabel(c, lang)}
                             </span>
                           )}
                           <span className={`rounded-full px-2 py-0.5 text-[10.5px] font-medium ${statusBadgeCls}`}>
-                            {choreStatusLabel(c, state.members, nowDate)}
+                            {choreStatusLabel(c, state.members, nowDate, lang)}
                           </span>
                         </div>
                         <p className="mt-0.5 text-[12px] leading-snug text-muted">
@@ -683,9 +702,9 @@ export default function ChatCardView({
                                   : ""
                             }
                           >
-                            {turnLabel(effId, state.members, activeMemberId)}
+                            {turnLabel(effId, state.members, activeMemberId, lang)}
                           </span>
-                          <span className="text-subtle"> · {choreModeLabel(c)}</span>
+                          <span className="text-subtle"> · {choreModeLabel(c, lang)}</span>
                         </p>
                         {chainNames.length > 0 && (
                           <p className="mt-0.5 text-[11px] leading-snug text-subtle">
@@ -782,9 +801,9 @@ export default function ChatCardView({
                         : "text-muted"
                     }
                   >
-                    {nm(state, e.paidBy)}
+                    {nm(state, e.paidBy, tr(lang, "Penghuni", "Roommate"))}
                   </span>
-                  <span className="text-[12px] text-subtle"> · {formatSejarahDate(e.createdAt, nowDate)}</span>
+                  <span className="text-[12px] text-subtle"> · {formatSejarahDate(e.createdAt, nowDate, lang)}</span>
                   {proofSrc && (
                     <button
                       type="button"
@@ -794,28 +813,30 @@ export default function ChatCardView({
                           src: proofSrc,
                           title: e.title,
                           amount: e.amount,
-                          uploaderName: nm(state, e.paidBy),
-                          timestamp: formatProofTimestamp(e.createdAt),
+                          uploaderName: nm(state, e.paidBy, tr(lang, "Penghuni", "Roommate")),
+                          timestamp: formatProofTimestamp(e.createdAt, lang),
                           aiStatus: e.ocrSummary,
                         })
                       }
                     >
                       <ImageIcon size={10} />
-                      Lihat Bukti
+                      {tr(lang, "Lihat Bukti", "View Proof")}
                     </button>
                   )}
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
-                  <span className="rp font-medium text-fg">{e.amount > 0 ? formatRp(e.amount) : "Gratis"}</span>
+                  <span className="rp font-medium text-fg">
+                    {e.amount > 0 ? formatRp(e.amount) : tr(lang, "Gratis", "Free")}
+                  </span>
                   {!readOnly && (isAdmin || e.paidBy === activeMemberId) && (
                     <button
                       type="button"
                       className="btn btn-ghost btn-sm h-7 px-1.5 text-[12px] text-subtle hover:text-bad"
                       onClick={() => {
                         if (readOnly || (!isAdmin && e.paidBy !== activeMemberId)) return;
-                        updateState((s) => cancelEntry(s, e.id, activeMemberId));
+                        updateState((s) => cancelEntry(s, e.id, activeMemberId, lang));
                       }}
-                      aria-label={`Batalkan ${e.title}`}
+                      aria-label={tr(lang, `Batalkan ${e.title}`, `Undo ${e.title}`)}
                     >
                       <Undo2 size={12} />
                     </button>
@@ -854,7 +875,9 @@ export default function ChatCardView({
                 <div className="flex items-center justify-between gap-2 border-b border-line pb-2 text-[13px]">
                   <span className="font-medium text-fg">
                     {bill.title}{" "}
-                    <span className="text-[12px] font-normal text-subtle">(dibayar {payer?.name ?? "-"})</span>
+                    <span className="text-[12px] font-normal text-subtle">
+                      ({tr(lang, `dibayar ${payer?.name ?? "-"}`, `paid by ${payer?.name ?? "-"}`)})
+                    </span>
                   </span>
                   <span className="rp font-semibold text-fg">{formatRp(bill.amount)}</span>
                 </div>
@@ -866,13 +889,17 @@ export default function ChatCardView({
                     >
                       <span>
                         <span className={`font-medium ${memberNameColorClass(state.members, sh.memberId, "text-fg")}`}>
-                          {sh.memberId === activeMemberId ? `${nm(state, sh.memberId)} (kamu)` : nm(state, sh.memberId)}
+                          {sh.memberId === activeMemberId
+                            ? `${nm(state, sh.memberId, tr(lang, "Penghuni", "Roommate"))} (${tr(lang, "kamu", "you")})`
+                            : nm(state, sh.memberId, tr(lang, "Penghuni", "Roommate"))}
                         </span>
                         <span className="rp ml-2 text-[12px] text-muted">{formatRp(sh.amount)}</span>
                       </span>
                       <div className="flex items-center gap-1.5">
                         {sh.paid ? (
-                          <span className="rounded-full bg-ok-soft px-2 py-0.5 text-[11px] font-medium text-ok">Lunas</span>
+                          <span className="rounded-full bg-ok-soft px-2 py-0.5 text-[11px] font-medium text-ok">
+                            {tr(lang, "Lunas", "Paid")}
+                          </span>
                         ) : !readOnly ? (
                           <>
                             {payer?.qris && (
@@ -891,15 +918,15 @@ export default function ChatCardView({
                               onClick={() =>
                                 state.room.requireProof
                                   ? setPaying({ bill, share: sh })
-                                  : updateState((s) => setPatunganSharePaid(s, bill.id, sh.memberId, true))
+                                  : updateState((s) => setPatunganSharePaid(s, bill.id, sh.memberId, true, undefined, lang))
                               }
                             >
-                              Tandai Lunas
+                              {tr(lang, "Tandai Lunas", "Mark Paid")}
                             </button>
                           </>
                         ) : (
                           <span className="rounded-full bg-warn-soft px-2 py-0.5 text-[11px] font-medium text-warn">
-                            Belum bayar
+                            {tr(lang, "Belum bayar", "Unpaid")}
                           </span>
                         )}
                       </div>

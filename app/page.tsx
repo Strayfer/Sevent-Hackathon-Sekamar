@@ -16,6 +16,7 @@ import {
   updateOwnDisplayName,
 } from "@/lib/auth";
 import { createDemoState } from "@/lib/demo";
+import { getLang, tr, useLang } from "@/lib/i18n";
 import {
   fetchRoomByCode,
   fetchRoomMemberships,
@@ -50,6 +51,7 @@ import type { AppState, RoomMembershipSummary, UserProfile } from "@/lib/types";
 const emptySub = () => () => {};
 
 export default function Page() {
+  const lang = useLang();
   const mounted = useSyncExternalStore(emptySub, () => true, () => false);
   const state = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
   const localRoomPref = useSyncExternalStore(subscribeSession, getSessionSnapshot, getSessionServerSnapshot);
@@ -228,7 +230,10 @@ export default function Page() {
       setSyncStatus("offline");
       setNewlyCreated(false);
       closeTutorialWithoutComplete();
-      setHubToast({ message: "Kamar ini dihapus oleh Admin", tone: "warn" });
+      setHubToast({
+        message: tr(getLang(), "Kamar ini dihapus oleh Admin", "This room was deleted by the Admin"),
+        tone: "warn",
+      });
       if (authSession?.user) {
         void refreshUserRooms(authSession.user.id);
       }
@@ -369,12 +374,12 @@ export default function Page() {
           state={demoState}
           activeMemberId={demoMemberId}
           memberRole="member"
-          userProfile={{ id: "demo-visitor", email: "demo@sekamar.app", displayName: "Pengunjung Demo" }}
+          userProfile={{ id: "demo-visitor", email: "demo@sekamar.app", displayName: tr(lang, "Pengunjung Demo", "Demo Visitor") }}
           myRooms={[]}
           isReadOnlyDemo
           onSwitchRoom={() => {}}
           onOpenRoomHub={handleExitReadOnlyDemo}
-          onUpdateProfileName={async () => ({ ok: false, error: "Mode Demo hanya lihat." })}
+          onUpdateProfileName={async () => ({ ok: false, error: tr(lang, "Mode Demo hanya lihat.", "Demo mode is read-only.") })}
           onOpenSettings={() => setView("setup")}
           onSignOut={handleExitReadOnlyDemo}
         />
@@ -402,7 +407,7 @@ export default function Page() {
   if (!profile) {
     return (
       <div className="app-canvas flex h-dvh items-center justify-center">
-        <p className="text-sm text-muted">Memuat profil akun...</p>
+        <p className="text-sm text-muted">{tr(lang, "Memuat profil akun...", "Loading account profile...")}</p>
       </div>
     );
   }
@@ -455,7 +460,10 @@ export default function Page() {
             setState(null, { pushRemote: false });
             setSyncStatus("offline");
             setNewlyCreated(false);
-            setHubToast({ message: "Kamar berhasil dihapus.", tone: "ok" });
+            setHubToast({
+              message: tr(getLang(), "Kamar berhasil dihapus.", "Room deleted successfully."),
+              tone: "ok",
+            });
             if (authSession?.user) {
               void refreshUserRooms(authSession.user.id);
             }

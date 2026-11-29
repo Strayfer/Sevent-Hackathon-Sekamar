@@ -199,7 +199,7 @@ export default function DemoClockPopover({
       </div>
 
       <div className="mt-2.5 flex items-center justify-between gap-2">
-        <span className="rp text-[12.5px] font-medium text-fg">{formatLongIndoDate(todayStr)}</span>
+        <span className="rp text-[12.5px] font-medium text-fg">{formatLongIndoDate(todayStr, lang)}</span>
         {demoOffsetDays !== 0 && (
           <span className="rp shrink-0 rounded-full bg-warn-soft px-2 py-0.5 text-[10.5px] font-semibold text-warn">
             {demoOffsetDays > 0 ? `+${demoOffsetDays}` : demoOffsetDays} {tr(lang, "hari", "d")}

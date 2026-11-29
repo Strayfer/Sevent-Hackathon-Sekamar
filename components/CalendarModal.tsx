@@ -8,7 +8,7 @@ import { ProofLightbox, formatProofTimestamp } from "./ProofUI";
 import { doneChore } from "@/lib/actions";
 import { getEffectiveNow } from "@/lib/clock";
 import { formatRp } from "@/lib/format";
-import { tr, useLang } from "@/lib/i18n";
+import { categoryLabel, tr, useLang } from "@/lib/i18n";
 import { memberNameColorClass } from "@/lib/memberColors";
 import {
   choreModeShortLabel,
@@ -26,8 +26,8 @@ import {
 import { updateState } from "@/lib/storage";
 import type { AppState, Chore, Expense } from "@/lib/types";
 
-const nm = (s: AppState, id: string | null | undefined) =>
-  s.members.find((m) => m.id === id)?.name ?? "Penghuni";
+const nm = (s: AppState, id: string | null | undefined, fallback = "Penghuni") =>
+  s.members.find((m) => m.id === id)?.name ?? fallback;
 
 const WEEKDAYS_ID = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"];
 const WEEKDAYS_EN = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -145,7 +145,7 @@ export default function CalendarModal({
               </button>
             </div>
 
-            <p className="text-[14px] font-semibold text-fg">{formatMonthYearIndo(viewYear, viewMonth)}</p>
+            <p className="text-[14px] font-semibold text-fg">{formatMonthYearIndo(viewYear, viewMonth, lang)}</p>
 
             <button type="button" className="btn btn-secondary btn-sm h-8 px-2.5 text-[12px]" onClick={jumpToday}>
               {tr(lang, "Hari ini", "Today")}
@@ -180,7 +180,7 @@ export default function CalendarModal({
                     key={dStr}
                     type="button"
                     onClick={() => setSelectedDate(dStr)}
-                    aria-label={formatLongIndoDate(dStr)}
+                    aria-label={formatLongIndoDate(dStr, lang)}
                     aria-pressed={isSelected}
                     className={`flex h-10 flex-col items-center justify-center rounded-xl text-[12.5px] transition-colors ${
                       isSelected
@@ -224,11 +224,11 @@ export default function CalendarModal({
           {/* Selected Day Full Agenda Panel */}
           <div className="rounded-2xl border border-line bg-surface2 p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
-              <p className="text-[13px] font-semibold text-fg">{formatLongIndoDate(selectedDate)}</p>
+              <p className="text-[13px] font-semibold text-fg">{formatLongIndoDate(selectedDate, lang)}</p>
               <div className="flex items-center gap-1.5">
                 {(isToday || isFuture) && agendaTaskCount > 0 && (
                   <span className="rp rounded-full bg-sky-500/15 px-2 py-0.5 text-[10.5px] font-medium text-sky-600 dark:text-sky-300">
-                    {agendaTaskCount} {tr(lang, "tugas", "tasks")}
+                    {agendaTaskCount} {tr(lang, "tugas", agendaTaskCount === 1 ? "task" : "tasks")}
                   </span>
                 )}
                 <span className="rounded-full bg-surface px-2 py-0.5 text-[10.5px] font-medium text-muted ring-1 ring-inset ring-[var(--line)]">
@@ -269,9 +269,9 @@ export default function CalendarModal({
                               </div>
                               <p className="pl-3 text-[11.5px] text-muted">
                                 <span className={memberNameColorClass(state.members, e.paidBy, "") || undefined}>
-                                  {nm(state, e.paidBy)}
+                                  {nm(state, e.paidBy, tr(lang, "Penghuni", "Roommate"))}
                                 </span>{" "}
-                                · {e.category}
+                                · {categoryLabel(e.category, lang)}
                               </p>
                             </div>
                             <div className="flex shrink-0 items-center gap-2">
@@ -284,8 +284,8 @@ export default function CalendarModal({
                                       src: proofSrc,
                                       title: e.title,
                                       amount: e.amount,
-                                      uploaderName: nm(state, e.paidBy),
-                                      timestamp: formatProofTimestamp(e.createdAt),
+                                      uploaderName: nm(state, e.paidBy, tr(lang, "Penghuni", "Roommate")),
+                                      timestamp: formatProofTimestamp(e.createdAt, lang),
                                       aiStatus: e.ocrSummary,
                                     })
                                   }
@@ -360,10 +360,10 @@ export default function CalendarModal({
                                         : undefined
                                     }
                                   >
-                                    {turnLabel(it.assigneeId, state.members, activeMemberId)}
+                                    {turnLabel(it.assigneeId, state.members, activeMemberId, lang)}
                                   </span>{" "}
-                                  · {choreModeShortLabel(it.chore.mode)}
-                                  {isToday && ` · ${choreStatusLabel(it.chore, state.members, todayDate)}`}
+                                  · {choreModeShortLabel(it.chore.mode, lang)}
+                                  {isToday && ` · ${choreStatusLabel(it.chore, state.members, todayDate, lang)}`}
                                 </p>
                               </div>
                             </div>
@@ -427,7 +427,7 @@ export default function CalendarModal({
                                         : undefined
                                     }
                                   >
-                                    {turnLabel(effId, state.members, activeMemberId)}
+                                    {turnLabel(effId, state.members, activeMemberId, lang)}
                                   </span>{" "}
                                   · {tr(lang, "Giliran Beli", "Purchase Turn")}
                                 </p>

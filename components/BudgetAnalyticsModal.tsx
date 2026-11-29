@@ -181,14 +181,14 @@ export default function BudgetAnalyticsModal({
     getSyncStatusServerSnapshot,
   );
 
-  const budgetInsight = useMemo(() => buildBudgetInsight(state, now), [state, now]);
+  const budgetInsight = useMemo(() => buildBudgetInsight(state, now, lang), [state, now, lang]);
   const consumption = useMemo(
-    () => computeConsumptionAnalytics(state, now, period),
-    [state, now, period],
+    () => computeConsumptionAnalytics(state, now, period, lang),
+    [state, now, period, lang],
   );
   const workload = useMemo(
-    () => computeWorkloadAnalytics(state, now, period),
-    [state, now, period],
+    () => computeWorkloadAnalytics(state, now, period, lang),
+    [state, now, period, lang],
   );
 
   const consumptionSlices: SimpleDonutSlice[] = useMemo(
@@ -197,14 +197,14 @@ export default function BudgetAnalyticsModal({
         .filter((cat) => cat.spend > 0)
         .map((cat) => ({
           id: cat.id,
-          label: cat.idLabel,
+          label: lang === "en" ? cat.label : cat.idLabel,
           sublabel: cat.count > 1 ? `${cat.count}x` : undefined,
           value: cat.spend,
           valueText: formatRp(cat.spend),
           pct: cat.spendPct,
           hex: cat.hex,
         })),
-    [consumption.activeCategories],
+    [consumption.activeCategories, lang],
   );
 
   const workloadSlices: SimpleDonutSlice[] = useMemo(
@@ -215,12 +215,12 @@ export default function BudgetAnalyticsModal({
           id: m.memberId,
           label: m.memberName,
           value: m.assigned,
-          valueText: `${m.assigned} tugas`,
+          valueText: `${m.assigned} ${tr(lang, "tugas", m.assigned === 1 ? "task" : "tasks")}`,
           pct: m.shareOfHouseholdPct,
           hex: m.hex,
           textCls: m.nameColorCls || undefined,
         })),
-    [workload.members],
+    [workload.members, lang],
   );
 
   const primaryConsumptionInsight = consumption.insights[0] ?? null;
@@ -315,14 +315,14 @@ export default function BudgetAnalyticsModal({
             {syncStatus === "connecting" && (
               <span className="inline-flex items-center gap-1 rounded-full bg-surface2 px-2 py-1 text-[11px] text-subtle">
                 <Loader2 size={11} className="animate-spin" />
-                Sinkron…
+                {tr(lang, "Sinkron…", "Syncing…")}
               </span>
             )}
             {tab !== "budget" && (
               <div
                 className="inline-flex rounded-lg border border-line bg-surface2 p-0.5"
                 role="group"
-                aria-label="Filter periode waktu"
+                aria-label={tr(lang, "Filter periode waktu", "Time period filter")}
               >
                 {PERIOD_OPTIONS.map((opt) => (
                   <button
@@ -347,7 +347,11 @@ export default function BudgetAnalyticsModal({
           <div role="tabpanel" aria-label="Tab Budget" className="animate-rise flex flex-col gap-3.5">
             {!state.room.budgetEnabled && (
               <div className="rounded-xl border border-line bg-surface2 px-3.5 py-2.5 text-xs text-muted">
-                Batas budget bulanan sedang dinonaktifkan di Pengaturan Kamar. Pengeluaran tercatat bulan ini tetap ditampilkan di bawah.
+                {tr(
+                  lang,
+                  "Batas budget bulanan sedang dinonaktifkan di Pengaturan Kamar. Pengeluaran tercatat bulan ini tetap ditampilkan di bawah.",
+                  "Monthly budget cap is disabled in Room Settings. Recorded expenses for this month are still shown below.",
+                )}
               </div>
             )}
 
@@ -372,10 +376,14 @@ export default function BudgetAnalyticsModal({
               <div className="rounded-2xl border border-dashed border-line bg-surface2/40 px-4 py-8 text-center">
                 <ShoppingBag size={20} className="mx-auto text-subtle" />
                 <p className="mt-2 text-sm font-medium text-fg">
-                  Belum ada catatan pembelian pada periode ini
+                  {tr(lang, "Belum ada catatan pembelian pada periode ini", "No purchases recorded in this period")}
                 </p>
                 <p className="mx-auto mt-1 max-w-sm text-xs text-muted">
-                  Selesaikan tugas berbayar atau catat transaksi lewat Catat Aktivitas agar rincian pembelian muncul di sini.
+                  {tr(
+                    lang,
+                    "Selesaikan tugas berbayar atau catat transaksi lewat Catat Aktivitas agar rincian pembelian muncul di sini.",
+                    "Complete paid tasks or log expenses via Log Activity to see the purchasing breakdown here.",
+                  )}
                 </p>
               </div>
             ) : (
@@ -387,7 +395,8 @@ export default function BudgetAnalyticsModal({
                       {formatRp(consumption.totalSpend)}
                     </span>
                     <span className="text-xs text-muted">
-                      {consumption.purchaseCount} pembelian selesai
+                      {consumption.purchaseCount}{" "}
+                      {tr(lang, "pembelian selesai", consumption.purchaseCount === 1 ? "purchase" : "purchases")}
                     </span>
                   </div>
                   {period === "this_month" &&
@@ -414,9 +423,9 @@ export default function BudgetAnalyticsModal({
                   <SimpleDonut
                     slices={consumptionSlices}
                     totalValue={consumption.totalSpend}
-                    centerLabel="Total Belanja"
+                    centerLabel={tr(lang, "Total Belanja", "Total Spend")}
                     centerValue={formatRp(consumption.totalSpend)}
-                    ariaLabel="Diagram donat pengeluaran per kategori pembelian"
+                    ariaLabel={tr(lang, "Diagram donat pengeluaran per kategori pembelian", "Spending by purchase category donut chart")}
                   />
                 </div>
 
@@ -439,10 +448,14 @@ export default function BudgetAnalyticsModal({
               <div className="rounded-2xl border border-dashed border-line bg-surface2/40 px-4 py-8 text-center">
                 <Users size={20} className="mx-auto text-subtle" />
                 <p className="mt-2 text-sm font-medium text-fg">
-                  Belum ada tugas atau penyelesaian tercatat pada periode ini
+                  {tr(lang, "Belum ada tugas atau penyelesaian tercatat pada periode ini", "No tasks or completions recorded in this period")}
                 </p>
                 <p className="mx-auto mt-1 max-w-sm text-xs text-muted">
-                  Tambahkan daftar tugas di Pengaturan Kamar agar distribusi penugasan terlihat di sini.
+                  {tr(
+                    lang,
+                    "Tambahkan daftar tugas di Pengaturan Kamar agar distribusi penugasan terlihat di sini.",
+                    "Add tasks in Room Settings to view assignment distribution here.",
+                  )}
                 </p>
               </div>
             ) : (
@@ -454,7 +467,7 @@ export default function BudgetAnalyticsModal({
                       {workload.householdCompletionRate}%
                     </span>
                     <span className="rp text-xs text-muted">
-                      {workload.totalCompleted}/{workload.totalAssigned} tugas selesai
+                      {workload.totalCompleted}/{workload.totalAssigned} {tr(lang, "tugas selesai", "tasks completed")}
                     </span>
                   </div>
                   <span
@@ -462,7 +475,9 @@ export default function BudgetAnalyticsModal({
                       workload.totalOverdue > 0 ? "bg-bad-soft text-bad" : "bg-ok-soft text-ok"
                     }`}
                   >
-                    {workload.totalOverdue > 0 ? `${workload.totalOverdue} terlambat` : "0 terlambat"}
+                    {workload.totalOverdue > 0
+                      ? tr(lang, `${workload.totalOverdue} terlambat`, `${workload.totalOverdue} overdue`)
+                      : tr(lang, "0 terlambat", "0 overdue")}
                   </span>
                 </div>
 
@@ -472,9 +487,9 @@ export default function BudgetAnalyticsModal({
                     <SimpleDonut
                       slices={workloadSlices}
                       totalValue={workload.totalAssigned}
-                      centerLabel="Total Tugas"
+                      centerLabel={tr(lang, "Total Tugas", "Total Tasks")}
                       centerValue={String(workload.totalAssigned)}
-                      ariaLabel="Diagram donat distribusi penugasan per penghuni"
+                      ariaLabel={tr(lang, "Diagram donat distribusi penugasan per penghuni", "Task assignment distribution donut chart")}
                     />
                   </div>
                 )}
@@ -492,14 +507,14 @@ export default function BudgetAnalyticsModal({
                               </span>
                               {m.away && (
                                 <span className="shrink-0 rounded-full bg-surface2 px-1.5 py-0.5 text-[10px] text-subtle">
-                                  Pergi
+                                  {tr(lang, "Pergi", "Away")}
                                 </span>
                               )}
                             </div>
                             <div className="rp flex shrink-0 items-center gap-2 text-xs">
                               {m.overdue > 0 && (
                                 <span className="rounded-full bg-bad-soft px-2 py-0.5 text-[10.5px] font-medium text-bad">
-                                  {m.overdue} terlambat
+                                  {m.overdue} {tr(lang, "terlambat", "overdue")}
                                 </span>
                               )}
                               <span className="font-medium text-fg">
@@ -526,7 +541,7 @@ export default function BudgetAnalyticsModal({
                 {workload.overdueItems.length > 0 && (
                   <div className="rounded-xl border border-line bg-surface2/50 px-3.5 py-2.5">
                     <p className="text-[11.5px] font-medium text-bad">
-                      Tugas melewati jadwal ({workload.overdueItems.length})
+                      {tr(lang, "Tugas melewati jadwal", "Overdue tasks")} ({workload.overdueItems.length})
                     </p>
                     <ul className="mt-1.5 flex flex-col gap-1 text-xs text-muted">
                       {workload.overdueItems.map((item) => (
@@ -534,10 +549,10 @@ export default function BudgetAnalyticsModal({
                           <span className="min-w-0 truncate">
                             <strong className="font-medium text-fg">{item.choreName}</strong> ·{" "}
                             <span className={item.assigneeColorCls || ""}>{item.assigneeName}</span> (
-                            {formatShortIndoDate(item.dueDateStr)})
+                            {formatShortIndoDate(item.dueDateStr, lang)})
                           </span>
                           <span className="rp shrink-0 text-[11px] font-medium text-bad">
-                            +{item.daysOverdue} hr
+                            +{item.daysOverdue} {tr(lang, "hr", "d")}
                           </span>
                         </li>
                       ))}
@@ -550,7 +565,11 @@ export default function BudgetAnalyticsModal({
                   <div className="flex items-start gap-2 rounded-xl border border-line bg-surface2/50 px-3.5 py-2.5 text-xs text-muted">
                     <AlertTriangle size={13} className="mt-0.5 shrink-0 text-warn" />
                     <span>
-                      {workload.unassignedTasks.length} tugas tanpa penanggung jawab aktif:{" "}
+                      {tr(
+                        lang,
+                        `${workload.unassignedTasks.length} tugas tanpa penanggung jawab aktif: `,
+                        `${workload.unassignedTasks.length} unassigned ${workload.unassignedTasks.length === 1 ? "task" : "tasks"}: `,
+                      )}
                       {workload.unassignedTasks.map((u) => u.choreName).join(", ")}.
                     </span>
                   </div>

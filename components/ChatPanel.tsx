@@ -256,7 +256,7 @@ export default function ChatPanel({
       const ocr = await verifyReceiptWithApi(compressed);
       setOcrResult(ocr);
     } catch {
-      window.alert("Foto tidak bisa dibaca. Coba pilih gambar lain.");
+      window.alert(tr(lang, "Foto tidak bisa dibaca. Coba pilih gambar lain.", "Could not read photo. Try another image."));
     } finally {
       setAttaching(false);
       setVerifyingReceipt(false);
@@ -278,6 +278,9 @@ export default function ChatPanel({
   const sitrepWaHref = buildWhatsAppDeepLink(formatDailyBriefingWhatsApp(state, now, appOrigin));
 
   const totalRoommateTasks = sitrep.roommateTurns.reduce((sum, grp) => sum + grp.tasks.length, 0);
+  const viewerNameCls = sitrep.viewerMember
+    ? memberNameColorClass(state.members, sitrep.viewerMember.id, "text-fg")
+    : "text-fg";
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-transparent">
@@ -296,99 +299,153 @@ export default function ChatPanel({
             </div>
             <div className="min-w-0 flex-1">
               <div data-tutorial="sitrep-card" className="card rounded-2xl p-3.5 sm:p-5">
-                {/* ZONE 1: Viewer's personalized briefing & direct actions */}
-                <RichText text={sitrep.greetingText} members={state.members} />
+                {/* ZONE 1: Viewer's personalized briefing (compact 2-line salvo) & direct actions */}
+                <div data-tutorial="sitrep-personal">
+                  <div className="flex flex-col gap-0.5 text-[13.5px] leading-[1.55] text-prose sm:text-[14px]">
+                    {/* L1: greeting + member name in member color, no pill */}
+                    <p className="break-words">
+                      {sitrep.greetingPrefix}
+                      {sitrep.viewerMember ? (
+                        <>
+                          , <strong className={`font-semibold ${viewerNameCls}`}>{sitrep.viewerMember.name}</strong>
+                        </>
+                      ) : null}
+                      .
+                    </p>
 
-                {sitrep.myTasks.length > 0 && (
-                  <ul className="mt-2.5 divide-y divide-[var(--line)] border-t border-line pt-1 sm:mt-3">
-                    {sitrep.myTasks.map((c) => {
-                      const hasCost = (c.cost ?? 0) > 0;
-                      const intervalDue = c.mode === "interval" && isIntervalTaskDue(c, todayStr);
-                      return (
-                        <li
-                          key={c.id}
-                          className="flex flex-col gap-2 py-2.5 last:pb-0 sm:flex-row sm:items-center sm:justify-between sm:gap-2.5"
-                        >
-                          <div className="flex min-w-0 flex-1 items-start gap-2.5 sm:items-center">
-                            <IconBadge size="sm" tone="sage">
-                              <ChoreIcon name={c.name} size={14} />
-                            </IconBadge>
-                            <div className="min-w-0 flex-1">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <p className="text-[13.5px] font-medium leading-snug text-fg sm:text-[14px]">
-                                  {c.name}
+                    {/* L2 (<= 20 words): compact urgent summary (max 2 tasks) OR empty-state status */}
+                    {sitrep.summaryItems.length > 0 ? (
+                      <p className="break-words">
+                        <span className="font-semibold text-emerald-700 dark:text-emerald-300">
+                          {tr(lang, "Giliranmu", "Your turns")}
+                        </span>
+                        {tr(lang, " hari ini: ", " today: ")}
+                        {sitrep.summaryItems.map((item, idx) => (
+                          <span key={item.chore.id}>
+                            {idx > 0 ? " · " : ""}
+                            <strong className="font-semibold text-fg">{item.chore.name}</strong>
+                            {item.detailText && (
+                              <>
+                                {" ("}
+                                <span
+                                  className={
+                                    item.detailTone === "accent"
+                                      ? "rp font-medium text-accent"
+                                      : item.detailTone === "warn"
+                                        ? "font-medium text-amber-700 dark:text-amber-300"
+                                        : "text-muted"
+                                  }
+                                >
+                                  {item.detailText}
+                                </span>
+                                {")"}
+                              </>
+                            )}
+                          </span>
+                        ))}
+                        .
+                      </p>
+                    ) : sitrep.emptyStatusLine ? (
+                      <RichText text={sitrep.emptyStatusLine} members={state.members} />
+                    ) : null}
+                  </div>
+
+                  {sitrep.myTasks.length > 0 && (
+                    <ul className="mt-2.5 divide-y divide-[var(--line)] border-t border-line pt-1 sm:mt-3">
+                      {sitrep.myTasks.map((c) => {
+                        const hasCost = (c.cost ?? 0) > 0;
+                        const intervalDue = c.mode === "interval" && isIntervalTaskDue(c, todayStr);
+                        return (
+                          <li
+                            key={c.id}
+                            className="flex flex-col gap-2 py-2.5 last:pb-0 sm:flex-row sm:items-center sm:justify-between sm:gap-2.5"
+                          >
+                            <div className="flex min-w-0 flex-1 items-start gap-2.5 sm:items-center">
+                              <IconBadge size="sm" tone="sage">
+                                <ChoreIcon name={c.name} size={14} />
+                              </IconBadge>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <p className="text-[13.5px] font-medium leading-snug text-fg sm:text-[14px]">
+                                    {c.name}
+                                  </p>
+                                  {hasCost && (
+                                    <span className="rp text-[12px] font-medium text-accent">
+                                      {choreCostLabel(c, lang)}
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="mt-0.5 text-[12px] leading-snug text-muted">
+                                  {choreModeLabel(c, lang)}
+                                  {c.mode === "shift" && (
+                                    <span className="text-subtle">
+                                      {" "}
+                                      · {choreStatusLabel(c, state.members, nowDate, lang)}
+                                    </span>
+                                  )}
+                                  {c.mode === "interval" && (
+                                    <span className={intervalDue ? " font-medium text-warn" : " text-subtle"}>
+                                      {" "}
+                                      · {choreStatusLabel(c, state.members, nowDate, lang)}
+                                    </span>
+                                  )}
                                 </p>
-                                {hasCost && (
-                                  <span className="rp text-[12px] font-medium text-accent">{choreCostLabel(c)}</span>
-                                )}
                               </div>
-                              <p className="mt-0.5 text-[12px] leading-snug text-muted">
-                                {choreModeLabel(c)}
-                                {c.mode === "shift" && (
-                                  <span className="text-subtle"> · {choreStatusLabel(c, state.members, nowDate)}</span>
-                                )}
-                                {c.mode === "interval" && (
-                                  <span className={intervalDue ? " font-medium text-warn" : " text-subtle"}>
-                                    {" "}
-                                    · {choreStatusLabel(c, state.members, nowDate)}
-                                  </span>
-                                )}
-                              </p>
                             </div>
-                          </div>
-                          {!readOnly && (
-                            <div className="flex flex-wrap items-center gap-1.5 pl-[42px] sm:shrink-0 sm:pl-0">
-                              <ChoreActionButtons
-                                chore={c}
-                                state={state}
-                                activeMemberId={activeMemberId}
-                                memberRole={memberRole}
-                                readOnly={readOnly}
-                                nowDate={nowDate}
-                              />
-                            </div>
-                          )}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-
-                <div className="no-scrollbar mt-3 flex flex-nowrap items-center gap-1.5 overflow-x-auto border-t border-line pt-2.5 sm:mt-3.5 sm:flex-wrap sm:gap-2 sm:overflow-visible sm:pt-3">
-                  {!readOnly &&
-                    quickReplies.map((q) => (
-                      <button
-                        key={q.label}
-                        type="button"
-                        disabled={thinking}
-                        className="btn btn-secondary btn-sm h-7 shrink-0 whitespace-nowrap rounded-full px-2.5 text-[12px] sm:h-8 sm:px-3 sm:text-[12.5px]"
-                        onClick={() => void submit(q.label)}
-                      >
-                        {q.icon}
-                        {q.label}
-                      </button>
-                    ))}
-                  {state.chores.length > 0 && (
-                    <a
-                      href={sitrepWaHref}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      title={tr(
-                        lang,
-                        "Kirim ringkasan jadwal kamar hari ini ke grup WhatsApp",
-                        "Share today's room schedule summary to WhatsApp",
-                      )}
-                      className="inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-emerald-600/30 bg-emerald-50 px-2.5 text-[12px] font-medium text-emerald-700 transition-colors hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-400 dark:hover:bg-emerald-500/20 sm:h-8 sm:px-3 sm:text-[12.5px]"
-                    >
-                      <MessageCircle size={12.5} />
-                      {tr(lang, "Ingatkan lewat WA", "Remind via WA")}
-                    </a>
+                            {!readOnly && (
+                              <div className="flex flex-wrap items-center gap-1.5 pl-[42px] sm:shrink-0 sm:pl-0">
+                                <ChoreActionButtons
+                                  chore={c}
+                                  state={state}
+                                  activeMemberId={activeMemberId}
+                                  memberRole={memberRole}
+                                  readOnly={readOnly}
+                                  nowDate={nowDate}
+                                />
+                              </div>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
                   )}
+
+                  <div className="no-scrollbar mt-3 flex flex-nowrap items-center gap-1.5 overflow-x-auto border-t border-line pt-2.5 sm:mt-3.5 sm:flex-wrap sm:gap-2 sm:overflow-visible sm:pt-3">
+                    {!readOnly &&
+                      quickReplies.map((q) => (
+                        <button
+                          key={q.label}
+                          type="button"
+                          disabled={thinking}
+                          className="btn btn-secondary btn-sm h-7 shrink-0 whitespace-nowrap rounded-full px-2.5 text-[12px] sm:h-8 sm:px-3 sm:text-[12.5px]"
+                          onClick={() => void submit(q.label)}
+                        >
+                          {q.icon}
+                          {q.label}
+                        </button>
+                      ))}
+                    {state.chores.length > 0 && (
+                      <a
+                        href={sitrepWaHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={tr(
+                          lang,
+                          "Kirim ringkasan jadwal kamar hari ini ke grup WhatsApp",
+                          "Share today's room schedule summary to WhatsApp",
+                        )}
+                        className="inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-emerald-600/30 bg-emerald-50 px-2.5 text-[12px] font-medium text-emerald-700 transition-colors hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-400 dark:hover:bg-emerald-500/20 sm:h-8 sm:px-3 sm:text-[12.5px]"
+                      >
+                        <MessageCircle size={12.5} />
+                        {tr(lang, "Ingatkan lewat WA", "Remind via WA")}
+                      </a>
+                    )}
+                  </div>
                 </div>
 
                 {/* ZONE 2: Roommates' effective turns today (inline, >=sm expanded, <sm collapsed with chevron, skipped if empty) */}
                 {sitrep.roommateTurns.length > 0 && (
-                  <div className="mt-3 border-t border-line pt-3">
+                  <div data-tutorial="sitrep-roommates" className="mt-3 border-t border-line pt-3">
                     {/* Mobile (<sm): prominent section header + chevron toggle */}
                     <button
                       type="button"
@@ -402,7 +459,7 @@ export default function ChatPanel({
                           {tr(lang, "Giliran teman sekamar", "Roommates' turns")}
                         </span>
                         <span className="rp shrink-0 rounded-full bg-surface2 px-2 py-0.5 text-[11px] font-medium text-muted">
-                          {totalRoommateTasks} {tr(lang, "tugas", "tasks")}
+                          {totalRoommateTasks} {tr(lang, "tugas", totalRoommateTasks === 1 ? "task" : "tasks")}
                         </span>
                       </span>
                       <ChevronDown
@@ -418,7 +475,7 @@ export default function ChatPanel({
                         {tr(lang, "Giliran teman sekamar", "Roommates' turns")}
                       </span>
                       <span className="rp rounded-full bg-surface2 px-2 py-0.5 text-[11px] font-medium text-muted">
-                        {totalRoommateTasks} {tr(lang, "tugas", "tasks")}
+                        {totalRoommateTasks} {tr(lang, "tugas", totalRoommateTasks === 1 ? "task" : "tasks")}
                       </span>
                     </div>
 
@@ -449,7 +506,7 @@ export default function ChatPanel({
                                       <p className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5 leading-snug text-prose">
                                         <span className="font-medium text-fg">{t.chore.name}</span>
                                         <span className="text-subtle">·</span>
-                                        <span className="text-muted">{choreModeShortLabel(t.chore.mode)}</span>
+                                        <span className="text-muted">{choreModeShortLabel(t.chore.mode, lang)}</span>
                                         <span className="text-subtle">·</span>
                                         {t.isIntervalDue ? (
                                           <span className="rounded px-1.5 py-px text-[11px] font-semibold text-amber-800 bg-amber-500/15 dark:text-amber-300 dark:bg-amber-500/18">
@@ -464,7 +521,7 @@ export default function ChatPanel({
                                           <>
                                             <span className="text-subtle">·</span>
                                             <span className="rp font-semibold text-accent">
-                                              {choreCostLabel(t.chore)}
+                                              {choreCostLabel(t.chore, lang)}
                                             </span>
                                           </>
                                         )}
@@ -478,7 +535,11 @@ export default function ChatPanel({
                                           `Kirim pengingat ${t.chore.name} ke ${member.name} via WhatsApp`,
                                           `Send ${t.chore.name} reminder to ${member.name} via WhatsApp`,
                                         )}
-                                        aria-label={`Ingatkan WA ${member.name} untuk ${t.chore.name}`}
+                                        aria-label={tr(
+                                          lang,
+                                          `Ingatkan WA ${member.name} untuk ${t.chore.name}`,
+                                          `Remind ${member.name} on WhatsApp for ${t.chore.name}`,
+                                        )}
                                         className="btn btn-ghost btn-sm h-6 w-fit shrink-0 rounded-full px-2 text-[11px] text-emerald-700 hover:bg-emerald-500/10 dark:text-emerald-400"
                                       >
                                         <MessageCircle size={11} />
@@ -505,8 +566,12 @@ export default function ChatPanel({
                       sitrepSpeaking ? "text-accent" : "text-subtle hover:text-fg"
                     }`}
                     onClick={() => toggleSpeak("__sitrep__", sitrep.greetingText)}
-                    aria-label={sitrepSpeaking ? "Hentikan suara" : "Bacakan ringkasan"}
-                    title={sitrepSpeaking ? "Hentikan suara" : "Bacakan"}
+                    aria-label={
+                      sitrepSpeaking
+                        ? tr(lang, "Hentikan suara", "Stop speaking")
+                        : tr(lang, "Bacakan ringkasan", "Read summary aloud")
+                    }
+                    title={sitrepSpeaking ? tr(lang, "Hentikan suara", "Stop speaking") : tr(lang, "Bacakan", "Read aloud")}
                   >
                     {sitrepSpeaking ? <VolumeX size={14} /> : <Volume2 size={14} />}
                   </button>
@@ -515,8 +580,8 @@ export default function ChatPanel({
                   type="button"
                   className="rounded-full p-1.5 text-subtle transition-colors hover:bg-surface2 hover:text-fg"
                   onClick={() => void copyReply("__sitrep__", sitrep.greetingText)}
-                  aria-label={sitrepCopied ? "Tersalin" : "Salin ringkasan"}
-                  title={sitrepCopied ? "Tersalin" : "Salin"}
+                  aria-label={sitrepCopied ? tr(lang, "Tersalin", "Copied") : tr(lang, "Salin ringkasan", "Copy summary")}
+                  title={sitrepCopied ? tr(lang, "Tersalin", "Copied") : tr(lang, "Salin", "Copy")}
                 >
                   {sitrepCopied ? <Check size={14} className="text-ok" /> : <Copy size={14} />}
                 </button>
@@ -541,7 +606,7 @@ export default function ChatPanel({
               const senderLabel =
                 m.senderName ??
                 state.members.find((x) => x.id === m.senderMemberId)?.name ??
-                (isOwn ? "Kamu" : "Penghuni");
+                (isOwn ? tr(lang, "Kamu", "You") : tr(lang, "Penghuni", "Roommate"));
               const msgImg = m.proofImageUrl ?? m.proofImage;
 
               return (
@@ -570,9 +635,9 @@ export default function ChatPanel({
                           onClick={() =>
                             setLightbox({
                               src: msgImg,
-                              title: m.content || "Bukti Transaksi",
+                              title: m.content || tr(lang, "Bukti Transaksi", "Transaction Proof"),
                               uploaderName: senderLabel,
-                              timestamp: formatProofTimestamp(m.createdAt),
+                              timestamp: formatProofTimestamp(m.createdAt, lang),
                               aiStatus: m.ocrSummary,
                             })
                           }
@@ -581,16 +646,16 @@ export default function ChatPanel({
                           {/* eslint-disable-next-line @next/next/no-img-element */}
                           <img
                             src={msgImg}
-                            alt={`Bukti ${senderLabel}`}
+                            alt={tr(lang, `Bukti ${senderLabel}`, `Proof by ${senderLabel}`)}
                             className="h-7 w-7 rounded object-cover"
                           />
                           <ImageIcon size={11} />
-                          Lihat Bukti
+                          {tr(lang, "Lihat Bukti", "View Proof")}
                         </button>
                         {m.ocrSummary && (
                           <span className="inline-flex items-center gap-1 rounded-full bg-ok-soft px-2 py-0.5 text-[10.5px] font-medium text-ok">
                             <CheckCircle2 size={10} />
-                            Terverifikasi AI
+                            {tr(lang, "Terverifikasi AI", "AI Verified")}
                           </span>
                         )}
                       </div>
@@ -619,22 +684,22 @@ export default function ChatPanel({
                           onClick={() =>
                             setLightbox({
                               src: assistantImg,
-                              title: "Bukti Transaksi",
-                              timestamp: formatProofTimestamp(m.createdAt),
+                              title: tr(lang, "Bukti Transaksi", "Transaction Proof"),
+                              timestamp: formatProofTimestamp(m.createdAt, lang),
                               aiStatus: m.ocrSummary,
                             })
                           }
                           className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface2 p-1 pr-2.5 text-[11.5px] font-medium text-accent transition-colors hover:bg-accent-soft"
                         >
                           {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img src={assistantImg} alt="Bukti transaksi" className="h-7 w-7 rounded object-cover" />
+                          <img src={assistantImg} alt={tr(lang, "Bukti transaksi", "Transaction proof")} className="h-7 w-7 rounded object-cover" />
                           <ImageIcon size={11} />
-                          Lihat Bukti
+                          {tr(lang, "Lihat Bukti", "View Proof")}
                         </button>
                         {m.ocrSummary && (
                           <span className="inline-flex items-center gap-1 rounded-full bg-ok-soft px-2 py-0.5 text-[10.5px] font-medium text-ok">
                             <CheckCircle2 size={10} />
-                            Terverifikasi AI
+                            {tr(lang, "Terverifikasi AI", "AI Verified")}
                           </span>
                         )}
                       </div>
@@ -661,8 +726,8 @@ export default function ChatPanel({
                             isSpeaking ? "text-accent" : "text-subtle hover:text-fg"
                           }`}
                           onClick={() => toggleSpeak(m.id, m.content)}
-                          aria-label={isSpeaking ? "Hentikan suara" : "Bacakan balasan"}
-                          title={isSpeaking ? "Hentikan suara" : "Bacakan"}
+                          aria-label={isSpeaking ? tr(lang, "Hentikan suara", "Stop speaking") : tr(lang, "Bacakan balasan", "Read reply aloud")}
+                          title={isSpeaking ? tr(lang, "Hentikan suara", "Stop speaking") : tr(lang, "Bacakan", "Read aloud")}
                         >
                           {isSpeaking ? <VolumeX size={14} /> : <Volume2 size={14} />}
                         </button>
@@ -671,8 +736,8 @@ export default function ChatPanel({
                         type="button"
                         className="rounded-full p-1.5 text-subtle transition-colors hover:bg-surface2 hover:text-fg"
                         onClick={() => void copyReply(m.id, m.content)}
-                        aria-label={isCopied ? "Tersalin" : "Salin balasan"}
-                        title={isCopied ? "Tersalin" : "Salin"}
+                        aria-label={isCopied ? tr(lang, "Tersalin", "Copied") : tr(lang, "Salin balasan", "Copy reply")}
+                        title={isCopied ? tr(lang, "Tersalin", "Copied") : tr(lang, "Salin", "Copy")}
                       >
                         {isCopied ? <Check size={14} className="text-ok" /> : <Copy size={14} />}
                       </button>
@@ -706,17 +771,17 @@ export default function ChatPanel({
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={proofImage}
-                alt="Pratinjau foto struk"
+                alt={tr(lang, "Pratinjau foto struk", "Receipt photo preview")}
                 className="h-9 w-9 shrink-0 rounded-lg border border-line bg-white object-cover"
               />
               <div className="min-w-0">
                 <p className="truncate text-[12px] font-medium text-fg">
-                  {receipt?.fileName ?? "Foto bukti terlampir"}
+                  {receipt?.fileName ?? tr(lang, "Foto bukti terlampir", "Receipt photo attached")}
                 </p>
                 {verifyingReceipt ? (
                   <p className="flex items-center gap-1 text-[11px] text-accent">
                     <Loader2 size={11} className="animate-spin" />
-                    Memeriksa struk...
+                    {tr(lang, "Memeriksa struk...", "Verifying receipt...")}
                   </p>
                 ) : ocrResult ? (
                   ocrResult.fallback ? (
@@ -724,23 +789,26 @@ export default function ChatPanel({
                   ) : ocrResult.isValidReceipt ? (
                     <p className="flex items-center gap-1 text-[11px] font-medium text-ok">
                       <CheckCircle2 size={11} />
-                      Terverifikasi AI{ocrResult.amount ? ` · ${formatRp(ocrResult.amount)}` : ""}
+                      {tr(lang, "Terverifikasi AI", "AI Verified")}
+                      {ocrResult.amount ? ` · ${formatRp(ocrResult.amount)}` : ""}
                     </p>
                   ) : (
                     <p className="flex items-center gap-1 text-[11px] font-medium text-bad">
                       <CircleAlert size={11} />
-                      Foto tidak terbaca sebagai struk / bukti QRIS
+                      {tr(lang, "Foto tidak terbaca sebagai struk / bukti QRIS", "Photo not recognized as a valid receipt / QRIS")}
                     </p>
                   )
                 ) : (
-                  <p className="text-[11px] text-subtle">Siap dilampirkan saat mencatat pengeluaran</p>
+                  <p className="text-[11px] text-subtle">
+                    {tr(lang, "Siap dilampirkan saat mencatat pengeluaran", "Ready to attach when logging an expense")}
+                  </p>
                 )}
               </div>
               <button
                 type="button"
                 className="ml-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-surface2 hover:text-fg"
                 onClick={clearAttachment}
-                aria-label="Hapus foto lampiran"
+                aria-label={tr(lang, "Hapus foto lampiran", "Remove attached photo")}
               >
                 <X size={13} />
               </button>
@@ -748,9 +816,9 @@ export default function ChatPanel({
           )}
           {listening && (
             <div className="mb-2 flex items-center justify-between gap-2 rounded-full bg-accent-soft px-3.5 py-1.5 text-[12px] font-medium text-accent">
-              <span>Mendengarkan suara (Bahasa Indonesia)...</span>
+              <span>{tr(lang, "Mendengarkan suara (Bahasa Indonesia)...", "Listening for voice input...")}</span>
               <button type="button" onClick={toggleMic} className="underline">
-                Selesai
+                {tr(lang, "Selesai", "Stop")}
               </button>
             </div>
           )}
@@ -777,13 +845,14 @@ export default function ChatPanel({
             />
             <button
               type="button"
+              data-tutorial="chat-clip"
               className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors ${
                 proofImage ? "bg-accent-soft text-accent" : "text-muted hover:bg-surface2 hover:text-fg"
               } disabled:opacity-40`}
               disabled={readOnly || attaching || verifyingReceipt}
               onClick={() => fileRef.current?.click()}
-              aria-label="Lampirkan foto bukti transaksi"
-              title="Lampirkan foto bukti transaksi"
+              aria-label={tr(lang, "Lampirkan foto bukti transaksi", "Attach transaction proof photo")}
+              title={tr(lang, "Lampirkan foto bukti transaksi", "Attach transaction proof photo")}
             >
               {attaching || verifyingReceipt ? <Loader2 size={16} className="animate-spin" /> : <Paperclip size={16} />}
             </button>
@@ -822,17 +891,17 @@ export default function ChatPanel({
               disabled={readOnly || !sttSupported}
               aria-label={
                 !sttSupported
-                  ? "Input suara tidak didukung di browser ini"
+                  ? tr(lang, "Input suara tidak didukung di browser ini", "Voice input is not supported in this browser")
                   : listening
-                    ? "Hentikan input suara"
-                    : "Mulai input suara"
+                    ? tr(lang, "Hentikan input suara", "Stop voice input")
+                    : tr(lang, "Mulai input suara", "Start voice input")
               }
               title={
                 !sttSupported
-                  ? "Input suara tidak didukung di browser ini"
+                  ? tr(lang, "Input suara tidak didukung di browser ini", "Voice input is not supported in this browser")
                   : listening
-                    ? "Hentikan rekam suara"
-                    : "Input suara (Bahasa Indonesia)"
+                    ? tr(lang, "Hentikan rekam suara", "Stop voice recording")
+                    : tr(lang, "Input suara", "Voice input")
               }
             >
               {listening ? <MicOff size={15} /> : <Mic size={15} />}

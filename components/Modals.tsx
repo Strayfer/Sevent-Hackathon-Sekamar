@@ -30,14 +30,16 @@ import { CATEGORIES, categoryTotals, monthTotal } from "@/lib/budget";
 import { getEffectiveNow } from "@/lib/clock";
 import {
   clampDays,
+  formatLongIndoDate,
   formatSejarahDate,
   getEffectiveAssignee,
   getIntervalInfo,
+  getLocalDateStr,
   getShiftInfo,
   getSuccessionQueue,
 } from "@/lib/rotation";
 import { formatRp, parseRupiahInput, shortHash } from "@/lib/format";
-import { tr, useLang } from "@/lib/i18n";
+import { categoryLabel, tr, useLang } from "@/lib/i18n";
 import { proofMeta } from "@/lib/image";
 import { memberNameColorClass } from "@/lib/memberColors";
 import { activePatunganBills, isBillFullyPaid } from "@/lib/patungan";
@@ -51,8 +53,8 @@ import {
 import { updateState } from "@/lib/storage";
 import type { AppState, Category, Chore, Expense, PatunganShare, VerifyReceiptResult } from "@/lib/types";
 
-const nm = (s: AppState, id: string | null | undefined) =>
-  s.members.find((m) => m.id === id)?.name ?? "Penghuni";
+const nm = (s: AppState, id: string | null | undefined, fallback = "Penghuni") =>
+  s.members.find((m) => m.id === id)?.name ?? fallback;
 
 /** Compact confirmation modal for paid task completions — enforces proof for BOTH Admin and Roommates when required. */
 export function ConfirmPaidChoreModal({
@@ -68,6 +70,7 @@ export function ConfirmPaidChoreModal({
   memberRole?: "admin" | "member";
   onClose: () => void;
 }) {
+  const lang = useLang();
   const [amount, setAmount] = useState(chore.cost ?? 0);
   const [proofImage, setProofImage] = useState<string | null>(null);
   const [ocrResult, setOcrResult] = useState<VerifyReceiptResult | null>(null);
@@ -100,21 +103,27 @@ export function ConfirmPaidChoreModal({
         amount,
         proofImage ?? undefined,
         ocrSummary,
+        undefined,
+        lang,
       ),
     );
     onClose();
   }
 
   return (
-    <Modal title={`Unggah Bukti · ${chore.name}`} onClose={onClose}>
+    <Modal title={`${tr(lang, "Unggah Bukti", "Upload Proof")} · ${chore.name}`} onClose={onClose}>
       <div className="flex flex-col gap-4">
         <p className="text-[13px] text-muted">
-          Unggah foto struk/QRIS dan konfirmasi nominal sebelum dicatat ke Sejarah dan memutar giliran ke penghuni berikutnya.
+          {tr(
+            lang,
+            "Unggah foto struk/QRIS dan konfirmasi nominal sebelum dicatat ke Sejarah dan memutar giliran ke penghuni berikutnya.",
+            "Upload a receipt/QRIS photo and confirm the amount before recording to History and rotating to the next roommate.",
+          )}
         </p>
 
         <div>
           <label className="mb-1.5 block text-xs font-medium text-muted" htmlFor="paid-chore-amt">
-            Nominal
+            {tr(lang, "Nominal", "Amount")}
           </label>
           <div className="input-group">
             <span className="rp shrink-0 select-none text-sm font-medium text-subtle">Rp</span>
@@ -143,11 +152,11 @@ export function ConfirmPaidChoreModal({
 
         <div className="flex items-center justify-end gap-2 pt-1">
           <button type="button" className="btn btn-secondary" onClick={onClose}>
-            Batal
+            {tr(lang, "Batal", "Cancel")}
           </button>
           <button type="button" className="btn btn-primary" disabled={blockedByProof} onClick={confirm}>
             <Check size={14} />
-            Simpan &amp; Selesai
+            {tr(lang, "Simpan & Selesai", "Save & Complete")}
           </button>
         </div>
       </div>
@@ -167,6 +176,7 @@ export function PatunganPayModal({
   share: PatunganShare;
   onClose: () => void;
 }) {
+  const lang = useLang();
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const payer = state.members.find((m) => m.id === bill.paidBy);
@@ -179,24 +189,27 @@ export function PatunganPayModal({
     setErr("");
     try {
       const proof = await proofMeta(file);
-      updateState((s) => setPatunganSharePaid(s, bill.id, share.memberId, true, proof));
+      updateState((s) => setPatunganSharePaid(s, bill.id, share.memberId, true, proof, lang));
       onClose();
     } catch {
-      setErr("Bukti tidak bisa dibaca. Coba file lain.");
+      setErr(tr(lang, "Bukti tidak bisa dibaca. Coba file lain.", "Could not read proof. Try another file."));
       setBusy(false);
     }
   }
 
   function markLunas() {
-    updateState((s) => setPatunganSharePaid(s, bill.id, share.memberId, true));
+    updateState((s) => setPatunganSharePaid(s, bill.id, share.memberId, true, undefined, lang));
     onClose();
   }
 
   return (
-    <Modal title={payer.qris ? "QRIS Patungan" : "Bayar Patungan"} onClose={onClose}>
+    <Modal
+      title={payer.qris ? tr(lang, "QRIS Patungan", "Split Bill QRIS") : tr(lang, "Bayar Patungan", "Pay Split Bill")}
+      onClose={onClose}
+    >
       <div className="flex flex-col items-center text-center">
         <p className="text-xs text-subtle">
-          {bill.title} · Bagian {member.name} ke {payer.name}
+          {bill.title} · {tr(lang, `Bagian ${member.name} ke ${payer.name}`, `${member.name}'s share to ${payer.name}`)}
         </p>
         <p className="rp mt-1 text-2xl font-semibold text-fg">{formatRp(share.amount)}</p>
 
@@ -208,7 +221,11 @@ export function PatunganPayModal({
         ) : (
           <p className="mt-4 flex w-full items-start gap-2 rounded-xl border border-line bg-surface2 px-3 py-2.5 text-left text-xs text-muted">
             <ImageOff size={16} className="mt-0.5 shrink-0" />
-            {payer.name} belum menambahkan QRIS. Bayar secara transfer manual atau tunai, lalu tandai lunas di bawah.
+            {tr(
+              lang,
+              `${payer.name} belum menambahkan QRIS. Bayar secara transfer manual atau tunai, lalu tandai lunas di bawah.`,
+              `${payer.name} hasn't added a QRIS yet. Pay by manual transfer or cash, then mark paid below.`,
+            )}
           </p>
         )}
         <div className="mt-3 flex items-center gap-2">
@@ -232,7 +249,7 @@ export function PatunganPayModal({
             className={`btn btn-primary w-full cursor-pointer py-2.5 ${busy ? "pointer-events-none opacity-50" : ""}`}
           >
             {busy ? <Loader2 size={16} className="animate-spin" /> : <ImageUp size={16} />}
-            Upload Bukti &amp; Tandai Lunas
+            {tr(lang, "Upload Bukti & Tandai Lunas", "Upload Proof & Mark Paid")}
             <input
               type="file"
               accept="image/*"
@@ -251,10 +268,12 @@ export function PatunganPayModal({
           onClick={markLunas}
         >
           <BadgeCheck size={16} />
-          Tandai Lunas
+          {tr(lang, "Tandai Lunas", "Mark Paid")}
         </button>
         {proofMode && (
-          <p className="text-center text-xs text-subtle">Hanya data bukti dan hash yang disimpan, bukan gambarnya.</p>
+          <p className="text-center text-xs text-subtle">
+            {tr(lang, "Hanya data bukti dan hash yang disimpan, bukan gambarnya.", "Only proof metadata and hash are stored, not the image.")}
+          </p>
         )}
       </div>
     </Modal>
@@ -304,15 +323,17 @@ export function ManualModal({
     if (requireTransactionProof && (!proofImage || invalidReceipt)) {
       setErr(
         invalidReceipt
-          ? "Foto tidak terbaca sebagai struk / bukti QRIS. Unggah bukti yang valid."
-          : "Wajib lampirkan foto struk / QRIS.",
+          ? tr(lang, "Foto tidak terbaca sebagai struk / bukti QRIS. Unggah bukti yang valid.", "Photo not recognized as a valid receipt / QRIS. Upload a valid proof.")
+          : tr(lang, "Wajib lampirkan foto struk / QRIS.", "Receipt / QRIS photo is required."),
       );
       return;
     }
-    if (!title.trim()) return setErr("Isi nama pengeluaran.");
-    if (amount < 100) return setErr("Isi nominal yang valid.");
-    if (!effectivePaidBy) return setErr("Pilih siapa yang membayar.");
-    if (isPatungan && parts.length < 2) return setErr("Pilih minimal dua penghuni untuk patungan.");
+    if (!title.trim()) return setErr(tr(lang, "Isi nama pengeluaran.", "Enter an expense title."));
+    if (amount < 100) return setErr(tr(lang, "Isi nominal yang valid.", "Enter a valid amount."));
+    if (!effectivePaidBy) return setErr(tr(lang, "Pilih siapa yang membayar.", "Select who paid."));
+    if (isPatungan && parts.length < 2) {
+      return setErr(tr(lang, "Pilih minimal dua penghuni untuk patungan.", "Select at least two roommates to split."));
+    }
     const ocrSummary = ocrResult?.isValidReceipt && !ocrResult.fallback ? ocrResult.summary : undefined;
     updateState((s) =>
       logEntry(s, {
@@ -325,30 +346,31 @@ export function ManualModal({
         participants: isPatungan ? parts : undefined,
         proofImage: proofImage ?? undefined,
         ocrSummary,
+        lang,
       }),
     );
     onClose();
   }
 
   return (
-    <Modal title="Catat Aktivitas" onClose={onClose}>
+    <Modal title={tr(lang, "Catat Aktivitas", "Log Activity")} onClose={onClose}>
       <div className="flex flex-col gap-4">
         <div>
           <label className="mb-1.5 block text-xs font-medium text-muted" htmlFor="mx-title">
-            Nama belanja / pengeluaran
+            {tr(lang, "Nama belanja / pengeluaran", "Purchase / expense title")}
           </label>
           <input
             id="mx-title"
             className="input"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            placeholder="Contoh: Isi Galon atau WiFi Bulanan"
+            placeholder={tr(lang, "Contoh: Isi Galon atau WiFi Bulanan", "e.g., Water Refill or Monthly WiFi")}
           />
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
             <label className="mb-1.5 block text-xs font-medium text-muted" htmlFor="mx-cat">
-              Kategori
+              {tr(lang, "Kategori", "Category")}
             </label>
             <select
               id="mx-cat"
@@ -357,13 +379,15 @@ export function ManualModal({
               onChange={(e) => setCategory(e.target.value as Category)}
             >
               {CATEGORIES.map((c) => (
-                <option key={c}>{c}</option>
+                <option key={c} value={c}>
+                  {categoryLabel(c, lang)}
+                </option>
               ))}
             </select>
           </div>
           <div>
             <label className="mb-1.5 block text-xs font-medium text-muted" htmlFor="mx-amt">
-              Nominal
+              {tr(lang, "Nominal", "Amount")}
             </label>
             <div className="input-group">
               <span className="rp shrink-0 select-none text-sm font-medium text-subtle">Rp</span>
@@ -381,9 +405,9 @@ export function ManualModal({
         <div>
           <div className="mb-1.5 flex items-center justify-between gap-2">
             <label className="block text-xs font-medium text-muted" htmlFor="mx-paid">
-              Dibayar oleh
+              {tr(lang, "Dibayar oleh", "Paid by")}
             </label>
-            {!isAdmin && <span className="text-[11px] text-subtle">Terkunci ke akunmu</span>}
+            {!isAdmin && <span className="text-[11px] text-subtle">{tr(lang, "Terkunci ke akunmu", "Locked to your account")}</span>}
           </div>
           <select
             id="mx-paid"
@@ -407,21 +431,25 @@ export function ManualModal({
         <div className="rounded-xl border border-line bg-surface2 p-3">
           <div className="flex items-center justify-between gap-3">
             <div>
-              <p className="text-[13.5px] font-medium text-fg">Jadikan Patungan (Bagi rata)</p>
+              <p className="text-[13.5px] font-medium text-fg">
+                {tr(lang, "Jadikan Patungan (Bagi rata)", "Make Split Bill (Split evenly)")}
+              </p>
               <p className="text-xs text-subtle">
-                Opsional. Aktifkan hanya untuk tagihan bersama seperti WiFi.
+                {tr(lang, "Opsional. Aktifkan hanya untuk tagihan bersama seperti WiFi.", "Optional. Enable only for shared bills like WiFi.")}
               </p>
             </div>
             <Toggle
               checked={isPatungan}
-              label="Jadikan Patungan (Bagi rata)"
+              label={tr(lang, "Jadikan Patungan (Bagi rata)", "Make Split Bill (Split evenly)")}
               onChange={(v) => setIsPatungan(v)}
             />
           </div>
 
           {isPatungan && (
             <fieldset className="mt-3 border-t border-line pt-3">
-              <legend className="mb-2 text-xs font-medium text-muted">Penghuni yang ikut patungan</legend>
+              <legend className="mb-2 text-xs font-medium text-muted">
+                {tr(lang, "Penghuni yang ikut patungan", "Roommates included in split")}
+              </legend>
               <div className="grid grid-cols-2 gap-2">
                 {state.members.map((m) => {
                   const on = parts.includes(m.id);
@@ -530,26 +558,32 @@ export function SejarahModal({
             <button
               type="button"
               onClick={onOpenBudgetChart}
-              title="Buka Budget & Analytics"
+              title={tr(lang, "Buka Budget & Analytics", "Open Budget & Analytics")}
               className="flex w-full cursor-pointer items-center justify-between rounded-xl border border-line bg-surface2 px-3.5 py-3 text-left transition-colors hover:border-[var(--line-strong)] hover:bg-surface"
             >
               <div>
                 <p className="flex items-center gap-1.5 text-xs text-subtle">
-                  Total pengeluaran bulan ini
+                  {tr(lang, "Total pengeluaran bulan ini", "Total spending this month")}
                   <span className="inline-flex items-center gap-1 rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent">
                     <PieChart size={10} />
                     Budget &amp; Analytics
                   </span>
                 </p>
-                <p className="mt-0.5 text-xs text-muted">{history.filter((e) => !e.cancelled).length} catatan aktif</p>
+                <p className="mt-0.5 text-xs text-muted">
+                  {history.filter((e) => !e.cancelled).length}{" "}
+                  {tr(lang, "catatan aktif", history.filter((e) => !e.cancelled).length === 1 ? "active entry" : "active entries")}
+                </p>
               </div>
               <p className="rp text-base font-semibold text-fg">{formatRp(totalMonth)}</p>
             </button>
           ) : (
             <div className="flex items-center justify-between rounded-xl border border-line bg-surface2 px-3.5 py-3">
               <div>
-                <p className="text-xs text-subtle">Total pengeluaran bulan ini</p>
-                <p className="mt-0.5 text-xs text-muted">{history.filter((e) => !e.cancelled).length} catatan aktif</p>
+                <p className="text-xs text-subtle">{tr(lang, "Total pengeluaran bulan ini", "Total spending this month")}</p>
+                <p className="mt-0.5 text-xs text-muted">
+                  {history.filter((e) => !e.cancelled).length}{" "}
+                  {tr(lang, "catatan aktif", history.filter((e) => !e.cancelled).length === 1 ? "active entry" : "active entries")}
+                </p>
               </div>
               <p className="rp text-base font-semibold text-fg">{formatRp(totalMonth)}</p>
             </div>
@@ -558,14 +592,14 @@ export function SejarahModal({
           {state.room.budgetEnabled && catTotals && nonZeroCats.length > 0 && (
             <div
               className="no-scrollbar -mt-1 flex gap-1.5 overflow-x-auto pb-0.5"
-              aria-label="Pengeluaran bulan ini per kategori"
+              aria-label={tr(lang, "Pengeluaran bulan ini per kategori", "Monthly spending by category")}
             >
               {nonZeroCats.map((cat) => (
                 <span
                   key={cat}
                   className="inline-flex shrink-0 items-center gap-1 rounded-full border border-line bg-surface2 px-2.5 py-1 text-[11.5px] text-muted"
                 >
-                  <span>{cat}</span>
+                  <span>{categoryLabel(cat, lang)}</span>
                   <span className="text-subtle">·</span>
                   <span className="rp font-medium text-fg">{formatRp(catTotals[cat])}</span>
                 </span>
@@ -575,11 +609,14 @@ export function SejarahModal({
 
           <div className="max-h-80 overflow-y-auto">
             {history.length === 0 ? (
-              <p className="py-6 text-center text-[13px] text-subtle">Belum ada catatan aktivitas.</p>
+              <p className="py-6 text-center text-[13px] text-subtle">
+                {tr(lang, "Belum ada catatan aktivitas.", "No activity entries yet.")}
+              </p>
             ) : (
               <ul className="divide-y divide-[var(--line)]">
                 {history.map((e) => {
                   const proofSrc = e.proofImageUrl ?? e.proofImage;
+                  const fallbackName = tr(lang, "Penghuni", "Roommate");
                   return (
                     <li key={e.id} className="flex items-start justify-between gap-3 py-3 first:pt-0 last:pb-0">
                       <div className="min-w-0 flex-1">
@@ -593,17 +630,17 @@ export function SejarahModal({
                           </p>
                           {e.isPatungan && (
                             <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[10.5px] font-medium text-accent">
-                              Patungan
+                              {tr(lang, "Patungan", "Split Bill")}
                             </span>
                           )}
                           {e.amount > 0 && !proofSrc && !e.cancelled && (
                             <span className="rounded-full bg-surface2 px-2 py-0.5 text-[10.5px] text-subtle">
-                              Tanpa bukti
+                              {tr(lang, "Tanpa bukti", "No proof")}
                             </span>
                           )}
                         </div>
                         <p className="mt-0.5 text-xs text-muted">
-                          Oleh{" "}
+                          {tr(lang, "Oleh", "By")}{" "}
                           <span
                             className={
                               memberNameColorClass(state.members, e.paidBy, "")
@@ -611,9 +648,9 @@ export function SejarahModal({
                                 : undefined
                             }
                           >
-                            {nm(state, e.paidBy)}
+                            {nm(state, e.paidBy, fallbackName)}
                           </span>{" "}
-                          · {formatSejarahDate(e.createdAt, nowDate)} · {e.category}
+                          · {formatSejarahDate(e.createdAt, nowDate, lang)} · {categoryLabel(e.category, lang)}
                         </p>
                         {proofSrc ? (
                           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
@@ -625,8 +662,8 @@ export function SejarahModal({
                                   src: proofSrc,
                                   title: e.title,
                                   amount: e.amount,
-                                  uploaderName: nm(state, e.paidBy),
-                                  timestamp: formatProofTimestamp(e.createdAt),
+                                  uploaderName: nm(state, e.paidBy, fallbackName),
+                                  timestamp: formatProofTimestamp(e.createdAt, lang),
                                   aiStatus: e.ocrSummary,
                                 })
                               }
@@ -634,22 +671,22 @@ export function SejarahModal({
                               {/* eslint-disable-next-line @next/next/no-img-element */}
                               <img
                                 src={proofSrc}
-                                alt={`Bukti ${e.title}`}
+                                alt={tr(lang, `Bukti ${e.title}`, `Proof for ${e.title}`)}
                                 className="h-7 w-7 rounded object-cover"
                               />
                               <ImageIcon size={12} />
-                              Lihat Bukti
+                              {tr(lang, "Lihat Bukti", "View Proof")}
                             </button>
                             {e.ocrSummary && (
                               <span className="rounded-full bg-ok-soft px-2 py-0.5 text-[10.5px] font-medium text-ok">
-                                Terverifikasi AI
+                                {tr(lang, "Terverifikasi AI", "AI Verified")}
                               </span>
                             )}
                           </div>
                         ) : (
                           e.receipt && (
                             <p className="mt-0.5 text-[11px] text-subtle">
-                              Bukti <span className="rp">{shortHash(e.receipt.hash)}</span>
+                              {tr(lang, "Bukti", "Proof")} <span className="rp">{shortHash(e.receipt.hash)}</span>
                             </p>
                           )
                         )}
@@ -660,21 +697,21 @@ export function SejarahModal({
                             e.cancelled ? "text-subtle line-through" : "text-fg"
                           }`}
                         >
-                          {e.amount > 0 ? formatRp(e.amount) : "Gratis"}
+                          {e.amount > 0 ? formatRp(e.amount) : tr(lang, "Gratis", "Free")}
                         </span>
                         {e.cancelled ? (
-                          <span className="text-[11px] text-subtle">Dibatalkan</span>
+                          <span className="text-[11px] text-subtle">{tr(lang, "Dibatalkan", "Cancelled")}</span>
                         ) : !isReadOnlyDemo && (isAdmin || e.paidBy === activeMemberId) ? (
                           <button
                             type="button"
                             className="btn btn-ghost btn-sm h-6 px-2 text-[11px] text-bad hover:bg-bad-soft"
                             onClick={() => {
                               if (isReadOnlyDemo || (!isAdmin && e.paidBy !== activeMemberId)) return;
-                              updateState((s) => cancelEntry(s, e.id, activeMemberId));
+                              updateState((s) => cancelEntry(s, e.id, activeMemberId, lang));
                             }}
                           >
                             <Undo2 size={11} />
-                            Batalkan
+                            {tr(lang, "Batalkan", "Undo")}
                           </button>
                         ) : null}
                       </div>
@@ -689,7 +726,9 @@ export function SejarahModal({
             <button type="button" className="btn btn-ghost btn-sm -ml-1.5" onClick={() => void copyForWa()}>
               {copiedWa ? <Check size={14} className="text-ok" /> : <Share2 size={14} />}
               <span className={copiedWa ? "text-ok" : ""}>
-                {copiedWa ? "Tersalin untuk WhatsApp" : "Salin untuk WhatsApp"}
+                {copiedWa
+                  ? tr(lang, "Tersalin untuk WhatsApp", "Copied for WhatsApp")
+                  : tr(lang, "Salin untuk WhatsApp", "Copy for WhatsApp")}
               </span>
             </button>
             {!isReadOnlyDemo && (
@@ -700,7 +739,7 @@ export function SejarahModal({
                 onClick={() => setManual(true)}
               >
                 <Plus size={14} />
-                Catat Aktivitas
+                {tr(lang, "Catat Aktivitas", "Log Activity")}
               </button>
             )}
           </div>
@@ -734,6 +773,7 @@ export function PatunganModal({
   isReadOnlyDemo?: boolean;
   onClose: () => void;
 }) {
+  const lang = useLang();
   const [paying, setPaying] = useState<{ bill: Expense; share: PatunganShare } | null>(null);
   const [manual, setManual] = useState(false);
   const [copiedWa, setCopiedWa] = useState(false);
@@ -751,13 +791,19 @@ export function PatunganModal({
     }
   }
 
+  const fallbackName = tr(lang, "Penghuni", "Roommate");
+
   return (
     <>
-      <Modal title="Daftar Patungan" onClose={onClose}>
+      <Modal title={tr(lang, "Daftar Patungan", "Split Bills")} onClose={onClose}>
         <div className="flex flex-col gap-4">
           {bills.length === 0 ? (
             <p className="py-4 text-center text-[13.5px] text-subtle">
-              Belum ada patungan aktif. Aktifkan &quot;Jadikan Patungan&quot; saat mencatat tagihan bersama seperti WiFi.
+              {tr(
+                lang,
+                'Belum ada patungan aktif. Aktifkan "Jadikan Patungan" saat mencatat tagihan bersama seperti WiFi.',
+                'No active split bills yet. Enable "Make Split Bill" when logging shared costs like WiFi.',
+              )}
             </p>
           ) : (
             <div className="flex max-h-96 flex-col gap-4 overflow-y-auto">
@@ -772,7 +818,8 @@ export function PatunganModal({
                       <div className="min-w-0">
                         <p className="truncate text-[14px] font-semibold text-fg">{bill.title}</p>
                         <p className="mt-0.5 text-xs text-muted">
-                          Dibayar {payer?.name ?? "Penghuni"} · {paidCount}/{shares.length} Lunas
+                          {tr(lang, "Dibayar", "Paid by")} {payer?.name ?? fallbackName} · {paidCount}/{shares.length}{" "}
+                          {tr(lang, "Lunas", "Paid")}
                         </p>
                       </div>
                       <div className="text-right">
@@ -782,7 +829,7 @@ export function PatunganModal({
                             full ? "bg-ok-soft text-ok" : "bg-warn-soft text-warn"
                           }`}
                         >
-                          {full ? "Lunas" : "Berjalan"}
+                          {full ? tr(lang, "Lunas", "Paid") : tr(lang, "Berjalan", "Open")}
                         </span>
                       </div>
                     </div>
@@ -793,11 +840,13 @@ export function PatunganModal({
                         return (
                           <li key={sh.memberId} className="flex items-center justify-between gap-2 py-2 last:pb-0">
                             <div className="flex min-w-0 items-center gap-2">
-                              <Avatar name={nm(state, sh.memberId)} index={idx(sh.memberId)} size={24} />
+                              <Avatar name={nm(state, sh.memberId, fallbackName)} index={idx(sh.memberId)} size={24} />
                               <div className="min-w-0">
                                 <p className="truncate text-[13px] font-medium text-fg">
                                   <span className={memberNameColorClass(state.members, sh.memberId, "")}>
-                                    {isMe ? `${nm(state, sh.memberId)} (kamu)` : nm(state, sh.memberId)}
+                                    {isMe
+                                      ? `${nm(state, sh.memberId, fallbackName)} (${tr(lang, "kamu", "you")})`
+                                      : nm(state, sh.memberId, fallbackName)}
                                   </span>
                                 </p>
                                 <p className="rp text-xs text-subtle">{formatRp(sh.amount)}</p>
@@ -807,19 +856,19 @@ export function PatunganModal({
                             <div className="flex shrink-0 items-center gap-1.5">
                               {sh.paid ? (
                                 <span className="rounded-full bg-ok-soft px-2 py-0.5 text-[11px] font-medium text-ok">
-                                  Lunas
+                                  {tr(lang, "Lunas", "Paid")}
                                 </span>
                               ) : (
                                 <>
                                   <span className="hidden rounded-full bg-warn-soft px-2 py-0.5 text-[11px] font-medium text-warn sm:inline">
-                                    Belum bayar
+                                    {tr(lang, "Belum bayar", "Unpaid")}
                                   </span>
                                   {!isReadOnlyDemo && payer?.qris && (
                                     <button
                                       type="button"
                                       className="btn btn-secondary btn-sm"
                                       onClick={() => setPaying({ bill, share: sh })}
-                                      aria-label={`Lihat QRIS untuk ${nm(state, sh.memberId)}`}
+                                      aria-label={tr(lang, `Lihat QRIS untuk ${nm(state, sh.memberId, fallbackName)}`, `View QRIS for ${nm(state, sh.memberId, fallbackName)}`)}
                                     >
                                       <QrCode size={13} />
                                       QRIS
@@ -832,10 +881,10 @@ export function PatunganModal({
                                       onClick={() =>
                                         state.room.requireProof
                                           ? setPaying({ bill, share: sh })
-                                          : updateState((s) => setPatunganSharePaid(s, bill.id, sh.memberId, true))
+                                          : updateState((s) => setPatunganSharePaid(s, bill.id, sh.memberId, true, undefined, lang))
                                       }
                                     >
-                                      Tandai Lunas
+                                      {tr(lang, "Tandai Lunas", "Mark Paid")}
                                     </button>
                                   )}
                                 </>
@@ -855,7 +904,9 @@ export function PatunganModal({
             <button type="button" className="btn btn-ghost btn-sm -ml-1.5" onClick={() => void copyForWa()}>
               {copiedWa ? <Check size={14} className="text-ok" /> : <Share2 size={14} />}
               <span className={copiedWa ? "text-ok" : ""}>
-                {copiedWa ? "Tersalin untuk WhatsApp" : "Salin untuk WhatsApp"}
+                {copiedWa
+                  ? tr(lang, "Tersalin untuk WhatsApp", "Copied for WhatsApp")
+                  : tr(lang, "Salin untuk WhatsApp", "Copy for WhatsApp")}
               </span>
             </button>
             {!isReadOnlyDemo && (
@@ -866,7 +917,7 @@ export function PatunganModal({
                 onClick={() => setManual(true)}
               >
                 <Plus size={14} />
-                Catat Aktivitas
+                {tr(lang, "Catat Aktivitas", "Log Activity")}
               </button>
             )}
           </div>
@@ -885,14 +936,7 @@ export function PatunganModal({
   );
 }
 
-const WHITEBOARD_DAYS = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
-const WHITEBOARD_MONTHS = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
-
-function formatWhiteboardDate(date: Date): string {
-  return `${WHITEBOARD_DAYS[date.getDay()]}, ${date.getDate()} ${WHITEBOARD_MONTHS[date.getMonth()]} ${date.getFullYear()}`;
-}
-
-/** Giliran Hari Ini Modal: Minimal, scannable daily list with roommate picker SwapTurnDropdown */
+/** Giliran Hari Ini / Today's Turns Modal: Minimal, scannable daily list with roommate picker SwapTurnDropdown */
 export function ChoresModal({
   state,
   activeMemberId,
@@ -913,6 +957,7 @@ export function ChoresModal({
   const [copiedTaskId, setCopiedTaskId] = useState<string | null>(null);
   const [confirmingChore, setConfirmingChore] = useState<Chore | null>(null);
   const nowDate = new Date(now);
+  const todayStr = getLocalDateStr(nowDate);
   const isAdmin =
     !isReadOnlyDemo && (memberRole ? memberRole === "admin" : !!activeMemberId && activeMemberId === state.adminMemberId);
   const appOrigin = typeof window !== "undefined" ? window.location.origin : "";
@@ -940,11 +985,13 @@ export function ChoresModal({
     }
   }
 
+  const fallbackName = tr(lang, "Penghuni", "Roommate");
+
   return (
     <>
       <Modal
         title={tr(lang, "Giliran Hari Ini", "Today's Turns")}
-        subtitle={formatWhiteboardDate(nowDate)}
+        subtitle={formatLongIndoDate(todayStr, lang)}
         maxWidth="lg"
         onClose={onClose}
         footer={
@@ -973,7 +1020,7 @@ export function ChoresModal({
       >
         {state.chores.length === 0 ? (
           <p className="py-6 text-center text-[13.5px] text-subtle">
-            Belum ada tugas yang diatur. Tambahkan lewat Pengaturan Kamar.
+            {tr(lang, "Belum ada tugas yang diatur. Tambahkan lewat Pengaturan Kamar.", "No tasks configured yet. Add them in Room Settings.")}
           </p>
         ) : (
           <ul className="divide-y divide-[var(--line)]">
@@ -985,7 +1032,7 @@ export function ChoresModal({
               const hasCost = (c.cost ?? 0) > 0;
 
               const queue = getSuccessionQueue(c, state.members, nowDate);
-              const nextName = queue.upcomingIds[0] ? nm(state, queue.upcomingIds[0]) : null;
+              const nextName = queue.upcomingIds[0] ? nm(state, queue.upcomingIds[0], fallbackName) : null;
 
               let dueTodayInterval = false;
               let schedulePart = "";
@@ -993,17 +1040,21 @@ export function ChoresModal({
 
               if (c.mode === "shift") {
                 const info = getShiftInfo(c, state.members, nowDate);
-                schedulePart = info.daysRemaining === 1 ? "Hari terakhir" : `Sisa ${info.daysRemaining} hari`;
+                schedulePart =
+                  info.daysRemaining === 1
+                    ? tr(lang, "Hari terakhir", "Last day")
+                    : tr(lang, `Sisa ${info.daysRemaining} hari`, `${info.daysRemaining} days left`);
                 waDueStatus = info.daysRemaining === 1 ? "hari terakhir" : `sisa ${info.daysRemaining} hari`;
               } else if (c.mode === "interval") {
                 const info = getIntervalInfo(c, nowDate);
                 dueTodayInterval = info.isDue;
+                const d = clampDays(c.intervalDays, 1);
                 schedulePart = info.isDue
-                  ? `Tiap ${clampDays(c.intervalDays, 1)} hari`
-                  : `${info.daysUntilDue} hari lagi`;
+                  ? tr(lang, `Tiap ${d} hari`, `Every ${d} ${d === 1 ? "day" : "days"}`)
+                  : tr(lang, `${info.daysUntilDue} hari lagi`, `In ${info.daysUntilDue} ${info.daysUntilDue === 1 ? "day" : "days"}`);
                 waDueStatus = info.isDue ? "jadwal hari ini" : `${info.daysUntilDue} hari lagi`;
               } else {
-                schedulePart = "Giliran beli";
+                schedulePart = tr(lang, "Giliran beli", "Purchase turn");
                 waDueStatus = "giliran beli aktif";
               }
 
@@ -1034,7 +1085,7 @@ export function ChoresModal({
                       {dueTodayInterval && (
                         <span className="inline-flex items-center gap-1 text-xs font-medium text-warn">
                           <span className="h-1.5 w-1.5 rounded-full bg-amber-500" aria-hidden="true" />
-                          Hari ini
+                          {tr(lang, "Hari ini", "Today")}
                         </span>
                       )}
                     </div>
@@ -1050,13 +1101,13 @@ export function ChoresModal({
                               : "text-muted"
                         }
                       >
-                        {assignee ? (isMine ? "Kamu" : assignee.name) : "Belum ada penghuni"}
+                        {assignee ? (isMine ? tr(lang, "Kamu", "You") : assignee.name) : tr(lang, "Belum ada penghuni", "None yet")}
                       </span>
                       <span> · {schedulePart}</span>
                       {nextName && (
                         <span>
                           {" "}
-                          · Berikutnya{" "}
+                          · {tr(lang, "Berikutnya", "Next up")}{" "}
                           <span
                             className={
                               memberNameColorClass(state.members, queue.upcomingIds[0], "")
@@ -1078,8 +1129,8 @@ export function ChoresModal({
                           href={waHref}
                           target="_blank"
                           rel="noopener noreferrer"
-                          title="Kirim pengingat ke WhatsApp"
-                          aria-label={`Kirim pengingat ${c.name} ke WhatsApp`}
+                          title={tr(lang, "Kirim pengingat ke WhatsApp", "Send reminder via WhatsApp")}
+                          aria-label={tr(lang, `Kirim pengingat ${c.name} ke WhatsApp`, `Send ${c.name} reminder via WhatsApp`)}
                           className="inline-flex h-7 items-center gap-1.5 rounded-full border border-emerald-600/30 bg-emerald-50 px-2.5 text-xs font-medium text-emerald-700 transition-colors hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-400 dark:hover:bg-emerald-500/20"
                         >
                           <MessageCircle size={12} />
@@ -1088,8 +1139,12 @@ export function ChoresModal({
                         <button
                           type="button"
                           onClick={() => void copyTaskReminder(c.id, waMessage)}
-                          title={isTaskCopied ? "Pengingat tersalin" : "Salin teks pengingat"}
-                          aria-label={`Salin teks pengingat ${c.name}`}
+                          title={
+                            isTaskCopied
+                              ? tr(lang, "Pengingat tersalin", "Reminder copied")
+                              : tr(lang, "Salin teks pengingat", "Copy reminder text")
+                          }
+                          aria-label={tr(lang, `Salin teks pengingat ${c.name}`, `Copy reminder text for ${c.name}`)}
                           className="btn btn-ghost btn-icon h-7 w-7 rounded-full text-subtle hover:bg-surface2 hover:text-fg"
                         >
                           {isTaskCopied ? <Check size={12} className="text-ok" /> : <Copy size={12} />}
@@ -1107,7 +1162,7 @@ export function ChoresModal({
                               hasCost
                                 ? setConfirmingChore(c)
                                 : updateState((s) =>
-                                    doneChore(s, c.id, activeMemberId, undefined, undefined, getEffectiveNow(isAdmin)),
+                                    doneChore(s, c.id, activeMemberId, undefined, undefined, getEffectiveNow(isAdmin), undefined, undefined, undefined, undefined, lang),
                                   )
                             }
                           >

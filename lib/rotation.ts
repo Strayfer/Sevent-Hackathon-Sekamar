@@ -1,4 +1,5 @@
 import { formatRp } from "./format";
+import { type Lang, getLang, tr } from "./i18nCore";
 import type { Category, Chore, ChoreMode, Member } from "./types";
 
 const DAY_MS = 86400000;
@@ -6,8 +7,9 @@ const DAY_MS = 86400000;
 export const SHIFT_PRESETS = [3, 7, 30] as const;
 export const INTERVAL_PRESETS = [1, 2, 3, 7] as const;
 
-const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
-const MONTHS_LONG = [
+const MONTHS_SHORT_ID = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+const MONTHS_SHORT_EN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTHS_LONG_ID = [
   "Januari",
   "Februari",
   "Maret",
@@ -21,7 +23,22 @@ const MONTHS_LONG = [
   "November",
   "Desember",
 ];
-const DAYS_LONG = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
+const MONTHS_LONG_EN = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+const DAYS_LONG_ID = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
+const DAYS_LONG_EN = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 function pad2(n: number): string {
   return String(n).padStart(2, "0");
@@ -54,33 +71,43 @@ export function getDaysBetween(startStr: string, endStr: string): number {
   return Math.max(0, Math.round((end.getTime() - start.getTime()) / DAY_MS));
 }
 
-export function formatShortIndoDate(dateStr: string): string {
+export function formatShortIndoDate(dateStr: string, lang: Lang = getLang()): string {
   const d = parseLocalDateStr(dateStr);
   if (!d) return dateStr;
-  return `${d.getDate()} ${MONTHS_SHORT[d.getMonth()]}`;
+  const months = lang === "en" ? MONTHS_SHORT_EN : MONTHS_SHORT_ID;
+  return `${d.getDate()} ${months[d.getMonth()]}`;
 }
 
-/** Relative local calendar date for Sejarah: "Hari ini", "1–7 hari lalu", or "20 Nov" ("20 Nov 2025" if another year). */
-export function formatSejarahDate(timestampOrIso: string | number, now: Date = new Date()): string {
+/** Relative local calendar date for Sejarah: "Hari ini"/"Today", "1–7 hari lalu"/"N days ago", or "20 Nov". */
+export function formatSejarahDate(
+  timestampOrIso: string | number,
+  now: Date = new Date(),
+  lang: Lang = getLang(),
+): string {
   const d = new Date(timestampOrIso);
   if (!Number.isFinite(d.getTime())) return "";
   const entryDateStr = getLocalDateStr(d);
   const todayStr = getLocalDateStr(now);
   const diffDays = getDaysBetween(entryDateStr, todayStr);
-  if (diffDays === 0) return "Hari ini";
-  if (diffDays >= 1 && diffDays <= 7) return `${diffDays} hari lalu`;
-  const short = formatShortIndoDate(entryDateStr);
+  if (diffDays === 0) return tr(lang, "Hari ini", "Today");
+  if (diffDays >= 1 && diffDays <= 7) {
+    return tr(lang, `${diffDays} hari lalu`, diffDays === 1 ? "1 day ago" : `${diffDays} days ago`);
+  }
+  const short = formatShortIndoDate(entryDateStr, lang);
   return d.getFullYear() === now.getFullYear() ? short : `${short} ${d.getFullYear()}`;
 }
 
-export function formatLongIndoDate(dateStr: string): string {
+export function formatLongIndoDate(dateStr: string, lang: Lang = getLang()): string {
   const d = parseLocalDateStr(dateStr);
   if (!d) return dateStr;
-  return `${DAYS_LONG[d.getDay()]}, ${d.getDate()} ${MONTHS_LONG[d.getMonth()]} ${d.getFullYear()}`;
+  const days = lang === "en" ? DAYS_LONG_EN : DAYS_LONG_ID;
+  const months = lang === "en" ? MONTHS_LONG_EN : MONTHS_LONG_ID;
+  return `${days[d.getDay()]}, ${d.getDate()} ${months[d.getMonth()]} ${d.getFullYear()}`;
 }
 
-export function formatMonthYearIndo(year: number, monthIndex: number): string {
-  return `${MONTHS_LONG[monthIndex] ?? ""} ${year}`;
+export function formatMonthYearIndo(year: number, monthIndex: number, lang: Lang = getLang()): string {
+  const months = lang === "en" ? MONTHS_LONG_EN : MONTHS_LONG_ID;
+  return `${months[monthIndex] ?? ""} ${year}`;
 }
 
 /** 7-column Monday-first calendar grid dates ("YYYY-MM-DD") covering the entire given month. */
@@ -140,7 +167,7 @@ export interface ShiftInfo {
   nextOwnerId: string | null;
 }
 
-/** Pure shift calculation for mode === "shift" (Piket Bergilir). */
+/** Pure shift calculation for mode === "shift" (Piket Bergilir / Rotating Shift). */
 export function getShiftInfo(task: Chore, members: Member[], now: Date = new Date()): ShiftInfo {
   const todayStr = getLocalDateStr(now);
   const safeDays = clampDays(task.durationDays, 7);
@@ -167,7 +194,7 @@ export interface IntervalInfo {
   daysUntilDue: number;
 }
 
-/** Pure interval calculation for mode === "interval" (Tugas Rutin). */
+/** Pure interval calculation for mode === "interval" (Tugas Rutin / Recurring Task). */
 export function getIntervalInfo(task: Chore, now: Date = new Date()): IntervalInfo {
   const todayStr = getLocalDateStr(now);
   const safeIntervalDays = clampDays(task.intervalDays, 1);
@@ -231,15 +258,11 @@ export function getNextActiveInOrder(
 
 export interface SuccessionResult {
   currentId: string | null;
-  upcomingIds: string[]; // next 3 periods for shift; remaining active cyclic members for interval/event
+  upcomingIds: string[];
   awayIds: string[];
 }
 
-/**
- * Automated succession queue:
- * - shift: current period owner + upcoming 3 periods (periodIndex + 1, +2, +3) + Sedang Pergi members
- * - interval / event: current effective assignee + remaining active members in cyclic validOrder + Sedang Pergi
- */
+/** Automated succession queue across all 3 modes. */
 export function getSuccessionQueue(
   task: Chore,
   members: Member[],
@@ -261,7 +284,6 @@ export function getSuccessionQueue(
     return { currentId, upcomingIds, awayIds };
   }
 
-  // mode === "interval" | "event"
   const upcomingIds: string[] = [];
   if (currentId) {
     const startIdx = Math.max(0, validOrder.indexOf(currentId));
@@ -284,7 +306,7 @@ export interface ShiftProjection {
   daysRemaining: number;
 }
 
-/** Pure projection of a `shift` (Piket Bergilir) task on any local date >= periodStartDate. */
+/** Pure projection of a `shift` task on any local date >= periodStartDate. */
 export function projectShiftOnDate(
   task: Chore,
   members: Member[],
@@ -317,7 +339,7 @@ export interface IntervalProjection {
   occurrenceIndex: number;
 }
 
-/** Pure projection of an `interval` (Tugas Rutin) due date on any local date >= todayStr. */
+/** Pure projection of an `interval` due date on any local date >= todayStr. */
 export function projectIntervalOnDate(
   task: Chore,
   members: Member[],
@@ -341,7 +363,6 @@ export function projectIntervalOnDate(
   const todayDate = parseLocalDateStr(todayStr) ?? new Date();
   const baseAssignee = getEffectiveAssignee(task, members, todayDate);
 
-  // Build cyclic list of active members starting at baseAssignee
   const startIdx = baseAssignee ? Math.max(0, validOrder.indexOf(baseAssignee)) : 0;
   const activeCycle: string[] = [];
   for (let offset = 0; offset < validOrder.length; offset++) {
@@ -401,7 +422,7 @@ export function hasScheduledMarkerOnDate(
   return false;
 }
 
-/** Count of scheduled/active items today for the sidebar Kalender subtitle. */
+/** Count of scheduled/active items today for the sidebar Calendar subtitle. */
 export function getTodayScheduleCount(
   chores: Chore[],
   members: Member[],
@@ -420,38 +441,46 @@ export function getTodayScheduleCount(
 
 /* ---------- Labels & Dynamic Preview ---------- */
 
-/** Perspective-aware turn label: "Giliran kamu" vs "Giliran [Nama]". */
+/** Perspective-aware turn label: "Giliran kamu"/"Your turn" vs "Giliran [Name]"/"[Name]'s turn". */
 export function turnLabel(
   memberId: string | null,
   members: Member[],
   activeMemberId: string | null,
+  lang: Lang = getLang(),
 ): string {
-  if (!memberId) return "Belum ada penghuni";
+  if (!memberId) return tr(lang, "Belum ada penghuni", "None yet");
   const m = members.find((x) => x.id === memberId);
-  if (!m) return "Belum ada penghuni";
-  return m.id === activeMemberId ? "Giliran kamu" : `Giliran ${m.name}`;
+  if (!m) return tr(lang, "Belum ada penghuni", "None yet");
+  return m.id === activeMemberId
+    ? tr(lang, "Giliran kamu", "Your turn")
+    : tr(lang, `Giliran ${m.name}`, `${m.name}'s turn`);
 }
 
-export function choreModeShortLabel(mode: ChoreMode): string {
-  if (mode === "shift") return "Piket Bergilir";
-  if (mode === "interval") return "Tugas Rutin";
-  return "Giliran Beli";
+export function choreModeShortLabel(mode: ChoreMode, lang: Lang = getLang()): string {
+  if (mode === "shift") return tr(lang, "Piket Bergilir", "Rotating Shift");
+  if (mode === "interval") return tr(lang, "Tugas Rutin", "Recurring Task");
+  return tr(lang, "Giliran Beli", "Purchase Turn");
 }
 
-export function choreModeLabel(task: Chore): string {
+export function choreModeLabel(task: Chore, lang: Lang = getLang()): string {
   if (task.mode === "shift") {
     const d = clampDays(task.durationDays, 7);
-    return `Piket Bergilir · ${d} hari`;
+    return tr(lang, `Piket Bergilir · ${d} hari`, `Rotating Shift · ${d} ${d === 1 ? "day" : "days"}`);
   }
   if (task.mode === "interval") {
     const d = clampDays(task.intervalDays, 1);
-    return `Tugas Rutin · Tiap ${d} hari`;
+    return tr(lang, `Tugas Rutin · Tiap ${d} hari`, `Recurring Task · Every ${d} ${d === 1 ? "day" : "days"}`);
   }
-  return "Giliran Beli";
+  return tr(lang, "Giliran Beli", "Purchase Turn");
 }
 
-/** Dynamic 1-line schedule preview for Pengaturan task editor using actual active roommates (safe for < 2 members). */
-export function buildSchedulePreview(task: Chore, members: Member[], now: Date = new Date()): string {
+/** Dynamic 1-line schedule preview for Settings task editor using actual active roommates. */
+export function buildSchedulePreview(
+  task: Chore,
+  members: Member[],
+  now: Date = new Date(),
+  lang: Lang = getLang(),
+): string {
   const validOrder = getValidOrder(task, members);
   const activeOrdered = validOrder
     .map((id) => members.find((m) => m.id === id))
@@ -468,48 +497,120 @@ export function buildSchedulePreview(task: Chore, members: Member[], now: Date =
 
   if (task.mode === "shift") {
     const days = clampDays(task.durationDays, 7);
-    if (!firstMember) return `Tambahkan penghuni aktif untuk memulai piket bergilir selama ${days} hari.`;
-    if (!secondMember) return `${firstMember.name} diingatkan setiap hari selama ${days} hari.`;
-    return `${firstMember.name} diingatkan setiap hari selama ${days} hari, lalu otomatis pindah ke ${secondMember.name}.`;
+    const dayUnit = days === 1 ? "day" : "days";
+    if (!firstMember) {
+      return tr(
+        lang,
+        `Tambahkan penghuni aktif untuk memulai piket bergilir selama ${days} hari.`,
+        `Add an active roommate to start a ${days}-${dayUnit} rotating shift.`,
+      );
+    }
+    if (!secondMember) {
+      return tr(
+        lang,
+        `${firstMember.name} diingatkan setiap hari selama ${days} hari.`,
+        `${firstMember.name} is reminded daily for ${days} ${dayUnit}.`,
+      );
+    }
+    return tr(
+      lang,
+      `${firstMember.name} diingatkan setiap hari selama ${days} hari, lalu otomatis pindah ke ${secondMember.name}.`,
+      `${firstMember.name} is reminded daily for ${days} ${dayUnit}, then next up ${secondMember.name}.`,
+    );
   }
 
   if (task.mode === "interval") {
     const days = clampDays(task.intervalDays, 1);
-    if (!firstMember) return `Tambahkan penghuni aktif untuk tugas rutin setiap ${days} hari sekali.`;
-    if (!secondMember) return `${firstMember.name} diingatkan setiap ${days} hari sekali.`;
-    return `${firstMember.name} diingatkan setiap ${days} hari sekali, pindah ke ${secondMember.name} saat ditandai selesai.`;
+    const dayUnit = days === 1 ? "day" : "days";
+    if (!firstMember) {
+      return tr(
+        lang,
+        `Tambahkan penghuni aktif untuk tugas rutin setiap ${days} hari sekali.`,
+        `Add an active roommate for a recurring task every ${days} ${dayUnit}.`,
+      );
+    }
+    if (!secondMember) {
+      return tr(
+        lang,
+        `${firstMember.name} diingatkan setiap ${days} hari sekali.`,
+        `${firstMember.name} is reminded every ${days} ${dayUnit}.`,
+      );
+    }
+    return tr(
+      lang,
+      `${firstMember.name} diingatkan setiap ${days} hari sekali, pindah ke ${secondMember.name} saat ditandai selesai.`,
+      `${firstMember.name} is reminded every ${days} ${dayUnit}, moving to ${secondMember.name} once marked done.`,
+    );
   }
 
-  if (!firstMember) return "Tambahkan penghuni aktif untuk mulai mencatat giliran beli.";
-  if (!secondMember) return `Giliran tetap di ${firstMember.name} sampai dibeli & ditandai selesai.`;
-  return `Giliran tetap di ${firstMember.name} sampai dibeli & ditandai selesai, lalu lanjut ke ${secondMember.name}.`;
+  if (!firstMember) {
+    return tr(
+      lang,
+      "Tambahkan penghuni aktif untuk mulai mencatat giliran beli.",
+      "Add an active roommate to start tracking purchase turns.",
+    );
+  }
+  if (!secondMember) {
+    return tr(
+      lang,
+      `Giliran tetap di ${firstMember.name} sampai dibeli & ditandai selesai.`,
+      `Turn stays with ${firstMember.name} until purchased and marked done.`,
+    );
+  }
+  return tr(
+    lang,
+    `Giliran tetap di ${firstMember.name} sampai dibeli & ditandai selesai, lalu lanjut ke ${secondMember.name}.`,
+    `Turn stays with ${firstMember.name} until purchased and marked done, then next up ${secondMember.name}.`,
+  );
 }
 
-export function shiftRemainingLabel(task: Chore, members: Member[], now: Date = new Date()): string {
+export function shiftRemainingLabel(
+  task: Chore,
+  members: Member[],
+  now: Date = new Date(),
+  lang: Lang = getLang(),
+): string {
   const info = getShiftInfo(task, members, now);
   const nextName = members.find((m) => m.id === info.nextOwnerId)?.name ?? "";
   if (info.daysRemaining === 1) {
-    return nextName ? `hari terakhir, besok lanjut ke ${nextName}` : "hari terakhir";
+    return nextName
+      ? tr(lang, `hari terakhir, besok lanjut ke ${nextName}`, `last day, then next up ${nextName}`)
+      : tr(lang, "hari terakhir", "last day");
   }
   return nextName
-    ? `sisa ${info.daysRemaining} hari, lalu lanjut ke ${nextName}`
-    : `sisa ${info.daysRemaining} hari`;
+    ? tr(
+        lang,
+        `sisa ${info.daysRemaining} hari, lalu lanjut ke ${nextName}`,
+        `${info.daysRemaining} days left, then next up ${nextName}`,
+      )
+    : tr(lang, `sisa ${info.daysRemaining} hari`, `${info.daysRemaining} days left`);
 }
 
-export function choreStatusLabel(task: Chore, members: Member[], now: Date = new Date()): string {
+export function choreStatusLabel(
+  task: Chore,
+  members: Member[],
+  now: Date = new Date(),
+  lang: Lang = getLang(),
+): string {
   if (task.mode === "shift") {
-    return shiftRemainingLabel(task, members, now);
+    return shiftRemainingLabel(task, members, now, lang);
   }
   if (task.mode === "interval") {
     const info = getIntervalInfo(task, now);
-    return info.isDue ? "Hari ini" : `Berikutnya ${info.daysUntilDue} hari lagi`;
+    return info.isDue
+      ? tr(lang, "Hari ini", "Today")
+      : tr(
+          lang,
+          `Berikutnya ${info.daysUntilDue} hari lagi`,
+          `Next in ${info.daysUntilDue} ${info.daysUntilDue === 1 ? "day" : "days"}`,
+        );
   }
-  return "Giliran aktif";
+  return tr(lang, "Giliran aktif", "Active turn");
 }
 
-export function choreCostLabel(task: Chore): string {
+export function choreCostLabel(task: Chore, lang: Lang = getLang()): string {
   const cost = task.cost ?? 0;
-  return cost > 0 ? formatRp(cost) : "Gratis";
+  return cost > 0 ? formatRp(cost) : tr(lang, "Gratis", "Free");
 }
 
 export interface StarterChore {
