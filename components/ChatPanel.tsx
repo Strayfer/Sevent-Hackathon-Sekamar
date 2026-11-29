@@ -271,6 +271,8 @@ export default function ChatPanel({
 
   const nowDate = new Date(now);
   const todayStr = getLocalDateStr(nowDate);
+  const hasUserMessages = state.chatMessages.some((m) => m.senderType === "user");
+  const COMPOSER_SUGGESTIONS = ["Beli galon 20rb", "Giliran hari ini", "patungan wifi 150rb"] as const;
   const sitrep = buildLiveSitrep(state, activeMemberId, nowDate, lang);
   const sitrepSpeaking = speakingId === "__sitrep__";
   const sitrepCopied = copiedId === "__sitrep__";
@@ -820,6 +822,21 @@ export default function ChatPanel({
               <button type="button" onClick={toggleMic} className="underline">
                 {tr(lang, "Selesai", "Stop")}
               </button>
+            </div>
+          )}
+          {!hasUserMessages && !readOnly && (
+            <div className="no-scrollbar mb-2 flex items-center gap-1.5 overflow-x-auto px-1">
+              {COMPOSER_SUGGESTIONS.map((chip) => (
+                <button
+                  key={chip}
+                  type="button"
+                  disabled={thinking || verifyingReceipt}
+                  onClick={() => void submit(chip)}
+                  className="btn btn-secondary btn-sm h-7 shrink-0 whitespace-nowrap rounded-full px-3 text-[12px]"
+                >
+                  {chip}
+                </button>
+              ))}
             </div>
           )}
 

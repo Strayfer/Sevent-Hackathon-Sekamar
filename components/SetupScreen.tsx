@@ -830,7 +830,7 @@ export default function SetupScreen({
                       <p className="mt-0.5 text-xs text-subtle">
                         {tr(
                           lang,
-                          "Membantu menyediakan contoh tugas awal yang sesuai di tab Daftar Tugas.",
+                          "Membantu menyediakan contoh tugas awal yang sesuai di tab Tugas & Giliran.",
                           "Helps suggest starter tasks suited to your living setup.",
                         )}
                       </p>
@@ -874,7 +874,7 @@ export default function SetupScreen({
                   <div data-tutorial="umum-proof" className="flex items-center justify-between gap-4 py-5">
                     <div className="min-w-0">
                       <p className="text-sm font-medium text-fg">
-                        {tr(lang, "Wajibkan bukti transaksi", "Require transaction proof")}
+                        {tr(lang, "Wajib bukti transaksi", "Require transaction proof")}
                       </p>
                       <p className="mt-0.5 text-xs text-subtle">
                         {tr(
@@ -886,7 +886,7 @@ export default function SetupScreen({
                     </div>
                     <Toggle
                       checked={room.requireTransactionProof}
-                      label={tr(lang, "Wajibkan bukti transaksi", "Require transaction proof")}
+                      label={tr(lang, "Wajib bukti transaksi", "Require transaction proof")}
                       disabled={!canEditRoom}
                       onChange={(v) => patchRoom({ requireTransactionProof: v })}
                     />

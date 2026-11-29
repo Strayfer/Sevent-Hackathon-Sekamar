@@ -208,16 +208,9 @@ export function BudgetChartCard({
 
       {/* Donut Chart + Legend OR Clean Empty State */}
       {total <= 0 ? (
-        <div className="mt-3 rounded-xl border border-dashed border-line bg-surface2/60 px-4 py-6 text-center">
-          <p className="text-[13px] font-medium text-muted">
-            {tr(lang, "Belum ada pengeluaran tercatat bulan ini", "No expenses recorded this month yet")}
-          </p>
-          <p className="mt-1 text-xs text-subtle">
-            {tr(
-              lang,
-              "Selesaikan tugas berbayar atau catat transaksi untuk melihat rincian grafik otomatis.",
-              "Complete paid tasks or log expenses to see the chart breakdown automatically.",
-            )}
+        <div className="mt-3 rounded-xl border border-dashed border-line bg-surface2/60 px-4 py-4 text-center">
+          <p className="text-xs text-muted">
+            {tr(lang, "Grafik terisi setelah transaksi pertama.", "Chart populates after the first transaction.")}
           </p>
         </div>
       ) : (

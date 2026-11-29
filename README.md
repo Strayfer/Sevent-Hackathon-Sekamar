@@ -1,36 +1,62 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Sekamar
 
-## Getting Started
+**Sekamar** is an AI-powered shared-living coordinator for dormitories (*asrama*), boarding houses (*kost*), shared houses (*kontrakan*), and apartments. Built around **SDG 12 (Responsible Consumption and Production)** and **SDG 3 (Good Health and Well-Being)**, Sekamar helps roommates coordinate household chores fairly, prevent duplicate supply purchases, track shared spending transparently, and verify receipts with AI vision.
 
-First, run the development server:
+Built by **Trio Telyu-Aviv**.
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+## Features
+
+- **Natural-Language Room Setup (AI Mode + Manual Editor):** Describe household chores, schedules, spending caps, and proof rules in everyday Indonesian or English; Sekamar generates rotating shifts, recurring intervals, and purchase turns automatically.
+- **Live Daily Sitrep & Guided Onboarding:** Personalized daily turn briefing, roommate overview with WhatsApp reminder shortcuts, first-run suggestion chips, and an interactive non-blocking tutorial.
+- **Conversational AI Assistant & Speech Input:** Log expenses, complete or swap turns, check schedules, toggle Away status, and query history/budget via natural chat or browser speech recognition (Groq LLM + local rule fallback).
+- **AI Receipt & QRIS Verification:** Upload receipt or QRIS photos directly in chat or task completion modals for automated verification and amount extraction, stored per room with lightbox auditability.
+- **Split Bills (*Patungan*) & Monthly History (*Sejarah*):** Optional even bill splitting with member shares, QRIS payment modals, 1-click Undo, and WhatsApp-formatted summaries.
+- **Projected Room Calendar & Budget Analytics:** Visual month calendar for completed logs and upcoming task turns, plus Budget, Consumption, and Workload distribution charts.
+- **Supabase Auth, Private Invites & Realtime Sync:** Per-account authentication, cryptographic single/multi-use room invite links, Row Level Security (RLS), and multi-device Realtime state sync.
+- **Bilingual (ID / EN) & Accessibility:** Instant Indonesian/English switching, Light/Dark themes, WCAG AAA high-contrast mode, adjustable text sizes, reduced-motion support, and read-aloud TTS.
+
+## Tech Stack
+
+- **Framework:** Next.js `16.4.6` (App Router, Turbopack) & React `19.3.0`
+- **Language:** TypeScript `^5`
+- **Styling:** Tailwind CSS `4.3.3` & Lucide React icons
+- **Backend & Realtime:** Supabase (`@supabase/supabase-js` Auth, PostgreSQL JSONB + RLS + RPCs, Storage, Realtime)
+- **AI Inference & Vision:** Groq API
+
+## Environment Variables
+
+Create a `.env.local` file in the project root:
+
+```env
+NEXT_PUBLIC_SUPABASE_URL=your_supabase_project_url
+NEXT_PUBLIC_SUPABASE_ANON_KEY=your_supabase_anon_key
+GROQ_API_KEY=your_groq_api_key
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Local Setup
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```bash
+npm i
+npm run dev
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Open [http://localhost:3000](http://localhost:3000).
 
-## Learn More
+## Database Setup (Supabase)
 
-To learn more about Next.js, take a look at the following resources:
+Run all SQL migration files in `supabase/migrations/*.sql` in order inside the **Supabase SQL Editor**:
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+1. `supabase/migrations/20261129_001_auth_membership_rls.sql`
+2. `supabase/migrations/20261129_002_delete_room.sql`
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+After running the migrations, reload the PostgREST schema cache:
 
-## Deploy on Vercel
+```sql
+notify pgrst, 'reload schema';
+```
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## Deploying on Vercel
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+1. Import the repository into Vercel and set the root directory (`sekamar` if nested, or repo root if pushed directly).
+2. Add `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, and `GROQ_API_KEY` in Vercel Project Environment Variables.
+3. Deploy with the default Next.js build command (`npm run build`).

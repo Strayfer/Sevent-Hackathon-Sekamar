@@ -61,7 +61,6 @@ import {
   getLocalDateStr,
   getTodayScheduleCount,
   isIntervalTaskDue,
-  turnLabel,
 } from "@/lib/rotation";
 import {
   getCurrentTutorialStep,
@@ -1199,32 +1198,20 @@ export default function AIScreen({
   const todayStr = getLocalDateStr(nowDate);
 
   // Perspective-aware summary for sidebar Giliran row
-  const myShift = state.chores.find(
-    (c) => c.mode === "shift" && getEffectiveAssignee(c, state.members, nowDate) === activeMemberId,
-  );
-  const myDueInterval = state.chores.find(
-    (c) =>
-      c.mode === "interval" &&
-      isIntervalTaskDue(c, todayStr) &&
-      getEffectiveAssignee(c, state.members, nowDate) === activeMemberId,
-  );
-  const myEvent = state.chores.find(
-    (c) => c.mode === "event" && getEffectiveAssignee(c, state.members, nowDate) === activeMemberId,
-  );
-  const anyShift = state.chores.find((c) => c.mode === "shift");
-  const anyDueInterval = state.chores.find((c) => c.mode === "interval" && isIntervalTaskDue(c, todayStr));
-  const anyEvent = state.chores.find((c) => c.mode === "event");
-  const featuredChore =
-    myShift ?? myDueInterval ?? myEvent ?? anyShift ?? anyDueInterval ?? anyEvent ?? state.chores[0] ?? null;
+  const myTodayTaskCount = state.chores.filter((c) => {
+    if (getEffectiveAssignee(c, state.members, nowDate) !== activeMemberId) return false;
+    if (c.mode === "interval") return isIntervalTaskDue(c, todayStr);
+    return true;
+  }).length;
 
-  const giliranSummary = featuredChore
-    ? `${featuredChore.name} · ${turnLabel(
-        getEffectiveAssignee(featuredChore, state.members, nowDate),
-        state.members,
-        activeMemberId,
-        lang,
-      )}`
-    : tr(lang, "Belum ada tugas", "None yet");
+  const giliranSummary =
+    state.chores.length > 0
+      ? tr(
+          lang,
+          `Giliran kamu · ${myTodayTaskCount} tugas hari ini`,
+          `Your turns · ${myTodayTaskCount} ${myTodayTaskCount === 1 ? "task" : "tasks"} today`,
+        )
+      : tr(lang, "Belum ada tugas", "None yet");
 
   const activeEntries = state.expenses.filter((e) => !e.cancelled);
   const sejarahSubtitle =
@@ -1349,7 +1336,7 @@ export default function AIScreen({
             </IconBadge>
             <div className="min-w-0 flex-1">
               <p className="text-[12px] font-medium text-muted">{tr(lang, "Giliran", "Turns")}</p>
-              <p className="truncate text-[13px] font-medium text-fg">{giliranSummary}</p>
+              <p className="text-[13px] font-medium leading-snug text-fg">{giliranSummary}</p>
             </div>
           </button>
 

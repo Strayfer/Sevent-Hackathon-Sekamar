@@ -295,7 +295,7 @@ export default function BudgetAnalyticsModal({
               }`}
             >
               <ShoppingBag size={13} className={tab === "consumption" ? "text-accent" : ""} />
-              Consumption
+              {tr(lang, "Konsumsi", "Consumption")}
             </button>
             <button
               type="button"
@@ -307,7 +307,7 @@ export default function BudgetAnalyticsModal({
               }`}
             >
               <Users size={13} className={tab === "workload" ? "text-accent" : ""} />
-              Workload
+              {tr(lang, "Beban Kerja", "Workload")}
             </button>
           </div>
 
