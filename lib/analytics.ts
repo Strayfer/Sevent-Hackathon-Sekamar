@@ -74,6 +74,29 @@ function formatMonthKey(year: number, month1To12: number): string {
   return `${year}-${String(month1To12).padStart(2, "0")}`;
 }
 
+/** Largest-remainder rounding so positive values always sum to exactly 100% (or all 0 if total is 0). */
+function allocatePercentages(values: number[]): number[] {
+  const total = values.reduce((sum, v) => sum + (v > 0 ? v : 0), 0);
+  if (total <= 0) return values.map(() => 0);
+
+  const exact = values.map((v, idx) => {
+    const raw = v > 0 ? (v / total) * 100 : 0;
+    const floor = Math.floor(raw);
+    return { idx, floor, rem: raw - floor, positive: v > 0 };
+  });
+
+  const remainder = 100 - exact.reduce((sum, item) => sum + item.floor, 0);
+  const byRemainder = [...exact]
+    .filter((item) => item.positive)
+    .sort((a, b) => b.rem - a.rem || a.idx - b.idx);
+
+  const out = exact.map((item) => item.floor);
+  for (let i = 0; i < remainder && i < byRemainder.length; i++) {
+    out[byRemainder[i].idx] += 1;
+  }
+  return out;
+}
+
 export function formatMonthShortLabel(year: number, month1To12: number, currentYear: number): string {
   const m = MONTHS_SHORT_ID[month1To12 - 1] ?? String(month1To12);
   return year === currentYear ? m : `${m} ${String(year).slice(-2)}`;
@@ -308,9 +331,14 @@ export function computeConsumptionAnalytics(
     }
   }
 
-  const categories: ConsumptionCategoryStat[] = CONSUMPTION_CATEGORIES.map((meta) => {
-    const spend = spendByCat.get(meta.id) ?? 0;
-    const count = countByCat.get(meta.id) ?? 0;
+  const spendValues = CONSUMPTION_CATEGORIES.map((meta) => spendByCat.get(meta.id) ?? 0);
+  const countValues = CONSUMPTION_CATEGORIES.map((meta) => countByCat.get(meta.id) ?? 0);
+  const spendPcts = allocatePercentages(spendValues);
+  const countPcts = allocatePercentages(countValues);
+
+  const categories: ConsumptionCategoryStat[] = CONSUMPTION_CATEGORIES.map((meta, idx) => {
+    const spend = spendValues[idx];
+    const count = countValues[idx];
     const curM = curMonthByCat.get(meta.id) ?? 0;
     const prevM = prevMonthByCat.get(meta.id) ?? 0;
     const hasCatPrev = prevM > 0;
@@ -318,8 +346,8 @@ export function computeConsumptionAnalytics(
       ...meta,
       spend,
       count,
-      spendPct: totalSpend > 0 ? Math.round((spend / totalSpend) * 100) : 0,
-      countPct: purchaseCount > 0 ? Math.round((count / purchaseCount) * 100) : 0,
+      spendPct: spendPcts[idx],
+      countPct: countPcts[idx],
       currentMonthSpend: curM,
       prevMonthSpend: prevM,
       deltaSpend: hasCatPrev ? curM - prevM : null,
@@ -612,10 +640,11 @@ export function computeWorkloadAnalytics(
   const totalAssigned = rawMembers.reduce((s, m) => s + m.assigned, 0) + orphanedCompletedCount;
   const householdCompletionRate = totalAssigned > 0 ? Math.round((totalCompleted / totalAssigned) * 100) : 0;
 
+  const sharePcts = allocatePercentages(rawMembers.map((m) => m.assigned));
   const members: MemberWorkloadStat[] = rawMembers
-    .map((m) => ({
+    .map((m, idx) => ({
       ...m,
-      shareOfHouseholdPct: totalAssigned > 0 ? Math.round((m.assigned / totalAssigned) * 100) : 0,
+      shareOfHouseholdPct: sharePcts[idx],
     }))
     .sort((a, b) => b.assigned - a.assigned || b.completed - a.completed);
 
