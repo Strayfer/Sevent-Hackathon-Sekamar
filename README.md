@@ -1,63 +1,46 @@
 # Sekamar
 
-**Sekamar** is an AI-powered shared-living coordinator for dormitories (*asrama*), boarding houses (*kost*), shared houses (*kontrakan*), and apartments. Built around **SDG 12 (Responsible Consumption and Production)** and **SDG 3 (Good Health and Well-Being)**, Sekamar helps roommates coordinate household chores fairly, prevent duplicate supply purchases, track shared spending transparently, and verify receipts with AI vision.
+AI-assisted shared living and sustainable consumption web app (PWA) for dorms, boarding houses (*kos*), and shared apartments. Built by **Trio Tel-Asramah** (Telkom University) for **SEVENT X 2026**.
 
-Built by **Trio Telyu-Aviv**.
+- **Live App:** https://sevent-hackathon-sekamar.vercel.app
+- **Demo Video:** https://youtu.be/E5H6PRPYYfk
 
-## Features
+---
 
-- **Natural-Language Room Setup (AI Mode + Manual Editor):** Describe household chores, schedules, spending caps, and proof rules in everyday Indonesian or English; Sekamar generates rotating shifts, recurring intervals, and purchase turns automatically.
-- **Live Daily Sitrep & Guided Onboarding:** Personalized daily turn briefing, roommate overview with WhatsApp reminder shortcuts, first-run suggestion chips, and an interactive non-blocking tutorial.
-- **Conversational AI Assistant & Speech Input:** Log expenses, complete or swap turns, check schedules, toggle Away status, and query history/budget via natural chat or browser speech recognition (Groq LLM + local rule fallback).
-- **AI Receipt & QRIS Verification:** Upload receipt or QRIS photos directly in chat or task completion modals for automated verification and amount extraction, stored per room with lightbox auditability. OCR amount must match the task nominal (tolerance max(Rp1.000, 2%)); mismatches block saving.
-- **Split Bills (*Patungan*) & Monthly History (*Sejarah*):** Optional even bill splitting with member shares, QRIS payment modals, 1-click Undo, and WhatsApp-formatted summaries.
-- **Projected Room Calendar & Always-On Konsumsi Analytics:** Visual month calendar for completed logs and upcoming task turns, plus a live sidebar donut hero card and Konsumsi tabs (*Anggaran*, *Pembelian & Limbah*, *Beban Kerja*) with an animated pure-SVG donut (`Per Kategori` / `Per Penghuni`, respects reduced motion) and optional monthly spending cap (`0` / empty = *Tanpa batas*).
-- **SDG-12 Responsibility Layer:** End-of-month spending projection, factual purchase/refill event counts (galon, token, LPG, dll — not litres/kWh), rolling 7-day duplicate purchase prevention, organic/inorganic waste-segregation tracking, and one-click Responsible Consumption reports shareable to WhatsApp.
-- **Supabase Auth, Private Invites & Realtime Sync:** Per-account authentication, cryptographic single/multi-use room invite links, Row Level Security (RLS), and multi-device Realtime state sync.
-- **Bilingual (ID / EN) & Accessibility:** Instant Indonesian/English switching, Light/Dark themes, WCAG AAA high-contrast mode, adjustable text sizes, reduced-motion support, and read-aloud TTS.
+## Why Sekamar?
+
+In our initial survey of 20 shared-housing residents, **95%** had no dedicated way to track shared bills/dues and **85%** forgot their turn. Sekamar turns verbal agreements into measurable daily habits aligned with **UN SDG 12** (*Responsible Consumption & Production*):
+
+- **Target 12.2:** Track utility refill frequency, monthly spending projections, and optional spending limits.
+- **Target 12.5:** Prevent duplicate purchases (7-day warning) and log organic/inorganic waste sorting.
+- **Target 12.8:** Generate shareable Responsible Consumption Reports via WhatsApp.
+
+---
+
+## Key Features
+
+- **Account Auth & Room Hub:** Multi-room support, SHA-256 hashed private invite links (expiring/revocable), and admin/member role separation protected by Supabase RLS and RPCs.
+- **AI & Manual Scheduling:** Describe room chores and bills in plain language to generate balanced rotations across 3 modes (*shift*, *interval*, *event*), plus an **Away** mode that skips absent members.
+- **2-Zone Daily Sitrep & AI Chat:** Instant view of your tasks vs. roommates' tasks, 14-day WIB schedule Q&A, voice input (`id-ID`), WhatsApp reminders, and deterministic local fallback.
+- **Receipt & QRIS Verification:** Vision OCR receipt checks with a deterministic tolerance guard (`max(Rp 1.000, 2%)`), duplicate purchase detection, and optional bill splitting.
+- **Consumption Dashboard (3 Tabs):** Live SVG donut chart, monthly projection, 5-category spending breakdown, refill frequency, waste-sorting ratio, and workload fairness.
+- **Inclusive UX:** Bilingual (**ID / EN**), WCAG AAA high-contrast mode, text scaling, TTS, interactive onboarding tour, and read-only demo mode.
+
+---
 
 ## Tech Stack
 
-- **Framework:** Next.js `16.4.6` (App Router, Turbopack) & React `19.3.0`
-- **Language:** TypeScript `^5`
-- **Styling:** Tailwind CSS `4.3.3` & Lucide React icons
-- **Backend & Realtime:** Supabase (`@supabase/supabase-js` Auth, PostgreSQL JSONB + RLS + RPCs, Storage, Realtime)
-- **AI Inference & Vision:** Groq API
+- **Frontend:** Next.js 16, React 19, TypeScript 5, Tailwind CSS 4, `lucide-react`, PWA Manifest
+- **Backend & Security:** Supabase (Auth, PostgreSQL, Row Level Security, 8 Security-Definer RPCs, Realtime)
+- **AI & Fallbacks:** Groq API (`openai/gpt-oss-120b`, `qwen/qwen3.8-27b`) with HTTP 429 auto-retry, model discovery fallback, and local rule fallback
+- **Deployment:** Vercel
 
-## Environment Variables
-
-Copy [`.env.example`](.env.example) to `.env.local` in the project root and fill in the three keys:
-
-```env
-NEXT_PUBLIC_SUPABASE_URL=your_supabase_project_url
-NEXT_PUBLIC_SUPABASE_ANON_KEY=your_supabase_anon_key
-GROQ_API_KEY=your_groq_api_key
-```
+---
 
 ## Local Setup
 
-```bash
-npm i
-npm run dev
-```
-
-Open [http://localhost:3000](http://localhost:3000).
-
-## Database Setup (Supabase)
-
-Run all SQL migration files in `supabase/migrations/*.sql` in order inside the **Supabase SQL Editor**:
-
-1. `supabase/migrations/20261129_001_auth_membership_rls.sql`
-2. `supabase/migrations/20261129_002_delete_room.sql`
-
-After running the migrations, reload the PostgREST schema cache:
-
-```sql
-notify pgrst, 'reload schema';
-```
-
-## Deploying on Vercel
-
-1. Import the repository into Vercel and set the root directory (`sekamar` if nested, or repo root if pushed directly).
-2. Add `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, and `GROQ_API_KEY` in Vercel Project Environment Variables.
-3. Deploy with the default Next.js build command (`npm run build`).
+1. **Clone and install dependencies:**
+   ```bash
+   git clone [https://github.com/Strayfer/Sevent-Hackathon-Sekamar.git](https://github.com/Strayfer/Sevent-Hackathon-Sekamar.git)
+   cd Sevent-Hackathon-Sekamar
+   npm install
