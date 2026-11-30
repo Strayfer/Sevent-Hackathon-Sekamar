@@ -66,9 +66,11 @@ import {
   INTERVAL_PRESETS,
   SHIFT_PRESETS,
   STARTER_CHORES,
+  buildNextChoreTurnAssignment,
   buildSchedulePreview,
   choreCostLabel,
   clampDays,
+  distributeChoresRoundRobin,
   getEffectiveAssignee,
   getLocalDateStr,
   getValidOrder,
@@ -239,6 +241,8 @@ export default function SetupScreen({
         method: "POST",
         headers,
         body: JSON.stringify({
+          roomCode: state.roomCode,
+          stateVersion: state.stateVersion,
           roomName: room.name,
           roomType: room.type,
           members,
@@ -323,7 +327,7 @@ export default function SetupScreen({
       return {
         ...s,
         room: nextRoom,
-        chores: nextChores,
+        chores: distributeChoresRoundRobin(nextChores, s.members),
       };
     });
 
@@ -438,10 +442,10 @@ export default function SetupScreen({
     category: Category = "Kebersihan",
   ) {
     if (!canEditRoom) return;
-    const todayStr = getLocalDateStr(getEffectiveNow(isAdmin));
+    const nowDate = getEffectiveNow(isAdmin);
+    const todayStr = getLocalDateStr(nowDate);
     updateState((s) => {
-      const order = s.members.map((m) => m.id);
-      const firstActive = s.members.find((m) => !m.away)?.id ?? order[0] ?? "";
+      const { rotationOrder, currentAssigneeId } = buildNextChoreTurnAssignment(s.chores, s.members, nowDate);
       return {
         ...s,
         chores: [
@@ -450,11 +454,11 @@ export default function SetupScreen({
             id: uid(),
             name,
             mode,
-            rotationOrder: order,
+            rotationOrder,
             durationDays: clampDays(durationDays, 7),
             periodStartDate: todayStr,
             intervalDays: clampDays(intervalDays, 1),
-            currentAssigneeId: firstActive,
+            currentAssigneeId,
             cost,
             category,
             isPatungan: false,

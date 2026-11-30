@@ -58,10 +58,13 @@ function normalizeChore(raw: Chore, memberIds: string[]): Chore {
   const mode: ChoreMode = VALID_MODES.has(raw.mode) ? raw.mode : "shift";
   const cost = typeof raw.cost === "number" && Number.isFinite(raw.cost) && raw.cost > 0 ? Math.round(raw.cost) : 0;
   const category: Category = VALID_CATEGORIES.has(raw.category) ? raw.category : "Lainnya";
-  const order = Array.isArray(raw.rotationOrder) && raw.rotationOrder.length > 0 ? raw.rotationOrder : memberIds;
+  const rawOrder = Array.isArray(raw.rotationOrder)
+    ? raw.rotationOrder.filter((id) => memberIds.includes(id))
+    : [];
+  const order = Array.from(new Set([...rawOrder, ...memberIds]));
   const todayStr = getLocalDateStr(new Date());
   const currentAssigneeId =
-    typeof raw.currentAssigneeId === "string" && raw.currentAssigneeId
+    typeof raw.currentAssigneeId === "string" && order.includes(raw.currentAssigneeId)
       ? raw.currentAssigneeId
       : (order[0] ?? memberIds[0] ?? "");
   return {

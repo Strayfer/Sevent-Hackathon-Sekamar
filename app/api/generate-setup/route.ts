@@ -1,8 +1,23 @@
+import { createClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
 import { callGroqJson } from "@/lib/groq-client";
-import { clampDays, getLocalDateStr } from "@/lib/rotation";
+import {
+  buildRoundRobinRotationOrder,
+  clampDays,
+  getActiveMembers,
+  getLocalDateStr,
+  isMemberAway,
+} from "@/lib/rotation";
 import { verifyBearerUser } from "@/lib/serverAuth";
-import type { Category, Chore, ChoreMode, Member, RoomType } from "@/lib/types";
+import { normalizeRoomCode } from "@/lib/supabase";
+import type { Category, Chore, ChoreMode, RoomType } from "@/lib/types";
+
+interface SetupMemberInput {
+  id: string;
+  name: string;
+  away?: boolean;
+  is_away?: boolean;
+}
 
 interface GeneratedTask {
   name: string;
@@ -25,10 +40,254 @@ export interface GenerateSetupResponse {
   requireProof?: boolean | null;
 }
 
-function rotateArray<T>(arr: T[], shift: number): T[] {
-  if (arr.length === 0) return [];
-  const offset = ((shift % arr.length) + arr.length) % arr.length;
-  return [...arr.slice(offset), ...arr.slice(0, offset)];
+/** Fetches live room members from Supabase (via caller JWT + RLS) and merges cleanly with client payload. */
+async function fetchLiveRoomMembers(
+  req: Request,
+  roomCode: string,
+  fallbackMembers: Array<{ id: string; name: string; away: boolean }>,
+  clientStateVersion: number,
+): Promise<Array<{ id: string; name: string; away: boolean }>> {
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  const normalizedCode = normalizeRoomCode(roomCode);
+  const authHeader = req.headers.get("authorization") ?? "";
+  const tokenMatch = authHeader.match(/^Bearer\s+(.+)$/i);
+  const token = tokenMatch?.[1]?.trim();
+
+  if (!supabaseUrl || !supabaseAnonKey || !normalizedCode || !token) {
+    return fallbackMembers;
+  }
+
+  try {
+    const client = createClient(supabaseUrl, supabaseAnonKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+      global: { headers: { Authorization: `Bearer ${token}` } },
+    });
+    const { data, error } = await client
+      .from("rooms")
+      .select("state")
+      .eq("code", normalizedCode)
+      .maybeSingle();
+    if (error || !data?.state || typeof data.state !== "object") {
+      return fallbackMembers;
+    }
+    const remote = data.state as { members?: SetupMemberInput[]; stateVersion?: number };
+    const remoteMembers = Array.isArray(remote.members)
+      ? remote.members
+          .filter((m) => typeof m?.id === "string" && typeof m?.name === "string")
+          .map((m) => ({ id: m.id, name: m.name, away: isMemberAway(m) }))
+      : [];
+    if (remoteMembers.length === 0) return fallbackMembers;
+
+    const remoteVersion =
+      typeof remote.stateVersion === "number" && Number.isFinite(remote.stateVersion) ? remote.stateVersion : 0;
+    if (fallbackMembers.length === 0 || remoteVersion > clientStateVersion) {
+      return remoteMembers;
+    }
+
+    const merged = [...fallbackMembers];
+    for (const rm of remoteMembers) {
+      if (!merged.some((m) => m.id === rm.id)) {
+        merged.push(rm);
+      }
+    }
+    return merged;
+  } catch {
+    return fallbackMembers;
+  }
+}
+
+function titleCaseTask(raw: string): string {
+  const cleaned = raw.trim().replace(/\s+/g, " ");
+  if (!cleaned) return "";
+  return cleaned
+    .split(" ")
+    .map((w) => (w.length > 0 ? w.charAt(0).toUpperCase() + w.slice(1) : w))
+    .join(" ");
+}
+
+/** Ensures every generated task has valid fields and ALWAYS enforces deterministic round-robin across active members. */
+function normalizeGeneratedTasks(
+  rawTasks: unknown[],
+  members: Array<{ id: string; name: string; away: boolean }>,
+): GeneratedTask[] {
+  const todayStr = getLocalDateStr(new Date());
+  const allIds = members.map((m) => m.id);
+  const activeIds = getActiveMembers(members).map((m) => m.id);
+
+  const tasks: GeneratedTask[] = [];
+  for (const raw of rawTasks) {
+    if (!raw || typeof raw !== "object") continue;
+    const obj = raw as Record<string, unknown>;
+    const rawName = obj.name ?? obj.title ?? obj.task ?? obj.nama;
+    const name = typeof rawName === "string" ? rawName.trim() : "";
+    if (!name) continue;
+
+    const parsedCost = parseRupiahValue(obj.cost ?? obj.amount ?? obj.price ?? obj.nominal ?? obj.harga);
+    const initialCost = parsedCost !== null && parsedCost > 0 ? parsedCost : 0;
+    const mode = normalizeMode(obj.mode ?? obj.type ?? obj.jenis, name, initialCost);
+    const cost = initialCost > 0 ? initialCost : inferDefaultPaidCost(name, mode);
+    const category = normalizeCategory(obj.category ?? obj.kategori, name, cost);
+
+    const durationDays = parseDaysValue(obj.durationDays ?? obj.duration ?? obj.durasi ?? obj.days, 7);
+    const intervalDays = parseDaysValue(obj.intervalDays ?? obj.interval ?? obj.frekuensi ?? obj.everyDays ?? obj.days, 3);
+
+    const rotationOrder = buildRoundRobinRotationOrder(activeIds, allIds, tasks.length);
+    const currentAssigneeId = rotationOrder[0] ?? allIds[0] ?? "";
+
+    tasks.push({
+      name,
+      mode,
+      durationDays,
+      intervalDays,
+      cost,
+      category,
+      rotationOrder,
+      currentAssigneeId,
+      periodStartDate: todayStr,
+    });
+  }
+
+  return tasks;
+}
+
+const KNOWN_TASK_RE =
+  /\b(sampah|sapu|pel|kamar\s*mandi|wc|toilet|galon|air\s*minum|token|listrik|pln|wifi|internet|gas|elpiji|lpg|sabun|detergen|deterjen|tisu|dapur|cuci|lap|vakum|piket|bersih|beli|isi|bayar|tagihan|trash|sweep|mop|clean|water|electric)\b/i;
+
+function splitSetupClauses(text: string): string[] {
+  const primary = text
+    .split(/[,;\n]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const out: string[] = [];
+  for (const part of primary) {
+    const subParts = part.split(/\s+(?:dan|and|&)\s+/i);
+    if (subParts.length <= 1) {
+      out.push(part);
+      continue;
+    }
+    let acc = subParts[0];
+    for (let i = 1; i < subParts.length; i++) {
+      const right = subParts[i];
+      const leftHasMeta =
+        /(?:rp\.?\s*\d|\d+\s*(?:rb|ribu|jt|juta|k|hari|minggu|mingu|pekan|bulan|day|week)|\bpiket\b|\btiap\b|\bsetiap\b)/i.test(
+          acc,
+        );
+      const rightStartsNewTask =
+        /(?:rp\.?\s*\d|\d+\s*(?:rb|ribu|jt|juta|k)\b|^(?:beli|isi|bayar|token|galon|gas|wifi|listrik|buang|cuci|bersih|piket)\b)/i.test(
+          right.trim(),
+        );
+      const isCompoundVerb = /^\s*(?:sapu|cuci|bersih)$/i.test(acc.trim()) && /^\s*(?:pel|jemur|lap)\b/i.test(right.trim());
+      if (!isCompoundVerb && (leftHasMeta || rightStartsNewTask)) {
+        out.push(acc.trim());
+        acc = right;
+      } else {
+        acc = `${acc} & ${right}`;
+      }
+    }
+    if (acc.trim()) out.push(acc.trim());
+  }
+  return out;
+}
+
+/** Deterministic fallback parser used if Groq is unavailable/times out; applies identical round-robin assignment. */
+function fallbackParseSetupPrompt(
+  messages: Array<{ role: "user" | "assistant"; content: string }>,
+  members: Array<{ id: string; name: string; away: boolean }>,
+  lang: "id" | "en",
+): GenerateSetupResponse | null {
+  const userTexts = messages.filter((m) => m.role === "user").map((m) => m.content.trim()).filter(Boolean);
+  if (userTexts.length === 0) return null;
+  const fullText = userTexts.join(", ");
+
+  let monthlyBudget = 100000;
+  if (/\b(tanpa\s*batas(?:\s*(?:budget|anggaran))?|no\s*(?:budget\s*)?cap|unlimited)\b/i.test(fullText)) {
+    monthlyBudget = 0;
+  } else {
+    const budgetMatch = fullText.match(
+      /\b(?:budget|anggaran)(?:\s+bulanan)?\s*[:=]?\s*((?:rp\.?\s*)?\d+(?:[.,]\d+)?\s*(?:rb|ribu|jt|juta|k|\.\d{3})*)/i,
+    );
+    if (budgetMatch) {
+      const parsed = parseRupiahValue(budgetMatch[1]);
+      if (parsed !== null && parsed >= 0) monthlyBudget = parsed;
+    }
+  }
+
+  let requireProof: boolean | null = null;
+  if (/(?:bukti(?:\s*(?:transaksi|foto|struk))?\s*opsional|tanpa\s*bukti|tidak\s*wajib\s*bukti|proof\s*optional)/i.test(fullText)) {
+    requireProof = false;
+  } else if (/(?:wajib\s*bukti(?:\s*(?:transaksi|foto|struk))?|require\s*(?:transaction\s*)?proof)/i.test(fullText)) {
+    requireProof = true;
+  }
+
+  const strippedForTasks = fullText
+    .replace(/\b(?:tanpa\s*batas(?:\s*(?:budget|anggaran))?|no\s*(?:budget\s*)?cap|unlimited)\b/gi, "")
+    .replace(
+      /\b(?:budget|anggaran)(?:\s+bulanan)?\s*[:=]?\s*(?:rp\.?\s*)?\d+(?:[.,]\d+)?\s*(?:rb|ribu|jt|juta|k|\.\d{3})*/gi,
+      "",
+    )
+    .replace(/(?:bukti(?:\s*(?:transaksi|foto|struk))?\s*opsional|tanpa\s*bukti|tidak\s*wajib\s*bukti|proof\s*optional)/gi, "")
+    .replace(/(?:wajib\s*bukti(?:\s*(?:transaksi|foto|struk))?|require\s*(?:transaction\s*)?proof)/gi, "");
+
+  const clauses = splitSetupClauses(strippedForTasks);
+  const rawTasks: Array<Record<string, unknown>> = [];
+
+  for (const clause of clauses) {
+    const moneyMatch = clause.match(/(?:rp\.?\s*\d[\d.,]*(?:\s*(?:rb|ribu|jt|juta|k))?|\b\d+(?:[.,]\d+)?\s*(?:rb|ribu|jt|juta|k)\b)/i);
+    const cost = moneyMatch ? (parseRupiahValue(moneyMatch[0]) ?? 0) : 0;
+
+    const cadenceMatch = clause.match(
+      /(?:(?:piket|bergilir|rotasi|shift|rutin|tiap|setiap|every)\s*)?(?:\d+\s*(?:hari|minggu|mingu|mgg|pekan|bulan|bln|day|days|week|weeks|month|months)|seminggu(?:\s*sekali)?|sebulan(?:\s*sekali)?|harian|daily)/i,
+    );
+    const hasShiftHint = /\b(piket|bergilir|rotasi|shift)\b/i.test(clause);
+    const hasIntervalHint = /\b(tiap|setiap|rutin|berkala|every|daily|harian|sekali)\b/i.test(clause);
+    const hasPurchaseHint = /\b(beli|isi|bayar|tagihan|galon|token|listrik|wifi|internet|gas|elpiji|lpg|sabun|detergen|tisu|buy|pay)\b/i.test(
+      clause,
+    );
+
+    if (!KNOWN_TASK_RE.test(clause) && cost <= 0 && !hasShiftHint && !hasIntervalHint && !cadenceMatch) {
+      continue;
+    }
+
+    let mode: ChoreMode | undefined;
+    if (hasPurchaseHint || cost > 0) mode = "event";
+    else if (hasShiftHint) mode = "shift";
+    else if (hasIntervalHint || cadenceMatch) mode = "interval";
+
+    const parsedDays = cadenceMatch ? parseDaysValue(cadenceMatch[0], mode === "shift" ? 7 : 3) : mode === "shift" ? 7 : 3;
+
+    let cleanName = clause;
+    if (moneyMatch) cleanName = cleanName.replace(moneyMatch[0], " ");
+    if (cadenceMatch) cleanName = cleanName.replace(cadenceMatch[0], " ");
+    cleanName = cleanName
+      .replace(/\b(piket|bergilir|rotasi|rutin|tiap|setiap|selama|sekali|every|for|shift)\b/gi, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!cleanName && hasShiftHint) cleanName = "Piket Kamar";
+    if (cleanName.replace(/[^a-zA-Z]/g, "").length < 2) continue;
+
+    rawTasks.push({
+      name: titleCaseTask(cleanName),
+      mode,
+      durationDays: parsedDays,
+      intervalDays: parsedDays,
+      cost,
+    });
+  }
+
+  const tasks = normalizeGeneratedTasks(rawTasks, members);
+  if (tasks.length === 0) return null;
+
+  return {
+    status: "ready",
+    summary:
+      lang === "en"
+        ? `Prepared ${tasks.length} tasks divided equally round-robin across active roommates.`
+        : `Disiapkan ${tasks.length} tugas dengan pembagian giliran awal yang merata untuk seluruh penghuni aktif.`,
+    tasks,
+    monthlyBudget,
+    requireProof,
+  };
 }
 
 /** Parses Rupiah numbers or Indonesian shorthand strings ("Rp 20.000", "20rb", "1,5jt") safely. */
@@ -129,87 +388,7 @@ function inferDefaultPaidCost(name: string, mode: ChoreMode): number {
   return 0;
 }
 
-/** Ensures every generated task has valid fields, member IDs, and fair staggering when not explicitly overridden. */
-function normalizeGeneratedTasks(
-  rawTasks: unknown[],
-  members: Array<{ id: string; name: string; away?: boolean }>,
-  userMentionedSpecificOrder: boolean,
-): GeneratedTask[] {
-  const todayStr = getLocalDateStr(new Date());
-  const allIds = members.map((m) => m.id);
-  const activeIds = members.filter((m) => !m.away).map((m) => m.id);
-  const baseOrder = activeIds.length > 0 ? activeIds : allIds;
-  const existingSet = new Set(allIds);
-  const nameToId = new Map(members.map((m) => [m.name.trim().toLowerCase(), m.id]));
 
-  const resolveMemberToken = (val: unknown): string | null => {
-    if (typeof val !== "string") return null;
-    const trimmed = val.trim();
-    if (existingSet.has(trimmed)) return trimmed;
-    const byName = nameToId.get(trimmed.toLowerCase());
-    return byName ?? null;
-  };
-
-  const tasks: GeneratedTask[] = [];
-  for (let idx = 0; idx < rawTasks.length; idx++) {
-    const raw = rawTasks[idx];
-    if (!raw || typeof raw !== "object") continue;
-    const obj = raw as Record<string, unknown>;
-    const rawName = obj.name ?? obj.title ?? obj.task ?? obj.nama;
-    const name = typeof rawName === "string" ? rawName.trim() : "";
-    if (!name) continue;
-
-    const parsedCost = parseRupiahValue(obj.cost ?? obj.amount ?? obj.price ?? obj.nominal ?? obj.harga);
-    const initialCost = parsedCost !== null && parsedCost > 0 ? parsedCost : 0;
-    const mode = normalizeMode(obj.mode ?? obj.type ?? obj.jenis, name, initialCost);
-    const cost = initialCost > 0 ? initialCost : inferDefaultPaidCost(name, mode);
-    const category = normalizeCategory(obj.category ?? obj.kategori, name, cost);
-
-    const durationDays = parseDaysValue(obj.durationDays ?? obj.duration ?? obj.durasi ?? obj.days, 7);
-    const intervalDays = parseDaysValue(obj.intervalDays ?? obj.interval ?? obj.frekuensi ?? obj.everyDays ?? obj.days, 3);
-
-    const rawOrderArr = Array.isArray(obj.rotationOrder)
-      ? obj.rotationOrder
-      : Array.isArray(obj.order)
-        ? obj.order
-        : Array.isArray(obj.members)
-          ? obj.members
-          : [];
-
-    const deduped: string[] = [];
-    const startOverride = resolveMemberToken(obj.currentAssigneeId ?? obj.assigneeId ?? obj.startMemberId);
-    if (startOverride) deduped.push(startOverride);
-    for (const token of rawOrderArr) {
-      const id = resolveMemberToken(token);
-      if (id && !deduped.includes(id)) deduped.push(id);
-    }
-    for (const id of allIds) {
-      if (!deduped.includes(id)) deduped.push(id);
-    }
-
-    const staggeredBase = rotateArray(baseOrder, idx);
-    for (const id of allIds) {
-      if (!staggeredBase.includes(id)) staggeredBase.push(id);
-    }
-
-    const finalOrder = deduped.length > 0 && userMentionedSpecificOrder ? deduped : staggeredBase;
-    const currentAssigneeId = finalOrder[0] ?? allIds[0] ?? "";
-
-    tasks.push({
-      name,
-      mode,
-      durationDays,
-      intervalDays,
-      cost,
-      category,
-      rotationOrder: finalOrder,
-      currentAssigneeId,
-      periodStartDate: todayStr,
-    });
-  }
-
-  return tasks;
-}
 
 export async function POST(req: Request) {
   if (process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
@@ -219,26 +398,33 @@ export async function POST(req: Request) {
     }
   }
 
+  let roomCode = "";
+  let clientStateVersion = 0;
   let roomName = "";
   let roomType: RoomType = "Kost";
-  let members: Array<{ id: string; name: string; away?: boolean }> = [];
+  let members: Array<{ id: string; name: string; away: boolean }> = [];
   let currentTasks: Chore[] = [];
   let messages: Array<{ role: "user" | "assistant"; content: string }> = [];
   let lang: "id" | "en" = "id";
 
   try {
     const body = (await req.json()) as {
+      roomCode?: string;
+      stateVersion?: number;
       roomName?: string;
       roomType?: RoomType;
-      members?: Member[];
+      members?: SetupMemberInput[];
       currentTasks?: Chore[];
       messages?: Array<{ role: "user" | "assistant"; content: string }>;
       lang?: "id" | "en";
     };
+    roomCode = typeof body.roomCode === "string" ? body.roomCode : "";
+    clientStateVersion =
+      typeof body.stateVersion === "number" && Number.isFinite(body.stateVersion) ? body.stateVersion : 0;
     roomName = typeof body.roomName === "string" ? body.roomName : "";
     roomType = body.roomType ?? "Kost";
     members = Array.isArray(body.members)
-      ? body.members.map((m) => ({ id: m.id, name: m.name, away: m.away }))
+      ? body.members.map((m) => ({ id: m.id, name: m.name, away: isMemberAway(m) }))
       : [];
     currentTasks = Array.isArray(body.currentTasks) ? body.currentTasks : [];
     messages = Array.isArray(body.messages) ? body.messages.slice(-8) : [];
@@ -251,15 +437,25 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Deskripsikan rencana kamar terlebih dahulu." }, { status: 400 });
   }
 
+  // Fetch authoritative room members (including live Sedang Pergi / is_away flags) when Supabase & roomCode exist
+  members = await fetchLiveRoomMembers(req, roomCode, members, clientStateVersion);
+  const activePool = getActiveMembers(members);
+
   const apiKey = process.env.GROQ_API_KEY;
   if (!apiKey) {
+    const fallback = fallbackParseSetupPrompt(messages, members, lang);
+    if (fallback) {
+      return NextResponse.json(fallback);
+    }
     console.error("[generate-setup] GROQ_API_KEY missing on server");
     return NextResponse.json({ error: "GROQ_API_KEY belum tersedia di server." }, { status: 503 });
   }
 
   const memberContext =
-    members.length > 0
-      ? members.map((m, i) => `${i + 1}. id="${m.id}" name="${m.name}"${m.away ? " (Sedang Pergi)" : ""}`).join("\n")
+    activePool.length > 0
+      ? activePool
+          .map((m, i) => `${i + 1}. id="${m.id}" name="${m.name}"${m.away ? " (Sedang Pergi - cadangan)" : ""}`)
+          .join("\n")
       : "(Belum ada penghuni)";
 
   const existingTaskContext =
@@ -289,11 +485,10 @@ TIGA MODE TUGAS SEKAMAR (WAJIB PAKAI NAMA ENUM PERSIS INI):
 2. "interval" (Tugas Rutin): tugas rutin tiap intervalDays hari sekali, pindah giliran saat ditandai selesai.
 3. "event" (Giliran Beli): pembelian/pembayaran saat habis atau jatuh tempo, pindah giliran saat ditandai selesai.
 
-ATURAN PEMBAGIAN GILIRAN ADIL:
-- Jika Admin TIDAK menyebut siapa yang mulai duluan, BAGIKAN GILIRAN AWAL SECARA MERATA/STAGGERED ke semua penghuni aktif (Tugas 1 mulai di penghuni #1, Tugas 2 di #2, Tugas 3 di #3, dst.).
+ATURAN PEMBAGIAN GILIRAN ADIL (WAJIB & OTOMATIS):
+- SELALU bagikan giliran awal tugas SECARA MERATA ROUND-ROBIN ke semua penghuni aktif (Tugas 1 mulai di penghuni #1, Tugas 2 di #2, Tugas 3 di #3, dst., berulang merata) apa pun isi prompt Admin!
 - Gunakan PERSIS id penghuni dari daftar di bawah pada rotationOrder.
-- Jika Admin menyebut nama penghuni tertentu untuk suatu tugas, tempatkan id penghuni itu di posisi pertama rotationOrder tugas tersebut.
-- Jika Admin mengirim pesan lanjutan untuk mengubah hasil sebelumnya (misal: "galonnya 25rb, token 150rb"), perbarui seluruh daftar tasks sesuai revisi Admin sambil mempertahankan tugas lainnya.
+- Jika Admin mengirim pesan lanjutan untuk mengubah hasil sebelumnya (misal: "galonnya 25rb, token 150rb"), perbarui seluruh daftar tasks sesuai revisi Admin sambil mempertahankan tugas lainnya dan pembagian merata.
 
 ATURAN KLARIFIKASI:
 - HANYA kembalikan status "needs_clarification" jika pesan Admin benar-benar kosong dari tugas yang bisa dikenali atau tidak bermakna sama sekali.
@@ -341,12 +536,6 @@ Jika siap diterapkan (mayoritas kasus):
 }
 Catatan: "monthlyBudget" isi angka integer (0 jika Admin bilang tanpa batas budget, atau null jika tidak disebut); "requireProof" isi true/false hanya jika Admin menyebut aturan bukti foto/struk, selain itu null.`;
 
-  const allUserText = messages
-    .filter((m) => m.role === "user")
-    .map((m) => m.content.toLowerCase())
-    .join(" ");
-  const userMentionedSpecificOrder = members.some((m) => allUserText.includes(m.name.toLowerCase()));
-
   const result = await callGroqJson({
     apiKey,
     tag: "generate-setup",
@@ -357,6 +546,10 @@ Catatan: "monthlyBudget" isi angka integer (0 jika Admin bilang tanpa batas budg
   });
 
   if (!result.ok || !result.parsed) {
+    const fallback = fallbackParseSetupPrompt(messages, members, lang);
+    if (fallback) {
+      return NextResponse.json(fallback);
+    }
     console.error("[generate-setup] All Groq models failed:", result.error);
     const isTimeout = result.status === 504;
     const isRateLimit = result.status === 429;
@@ -389,7 +582,7 @@ Catatan: "monthlyBudget" isi angka integer (0 jika Admin bilang tanpa batas budg
       : Array.isArray(parsed.items)
         ? parsed.items
         : [];
-  const tasks = normalizeGeneratedTasks(rawTasks, members, userMentionedSpecificOrder);
+  const tasks = normalizeGeneratedTasks(rawTasks, members);
 
   if (tasks.length === 0) {
     const response: GenerateSetupResponse = {

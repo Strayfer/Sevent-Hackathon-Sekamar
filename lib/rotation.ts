@@ -129,7 +129,92 @@ export function clampDays(value: number | undefined, fallback: number): number {
   return Math.max(1, Math.min(365, Math.floor(value)));
 }
 
-/** Valid deduplicated rotation order containing only existing members; falls back to all members if empty. */
+/** Whether a member currently has Sedang Pergi / away enabled. */
+export function isMemberAway(member: { away?: boolean; is_away?: boolean } | null | undefined): boolean {
+  return Boolean(member?.away || member?.is_away);
+}
+
+/** Active room members (excluding away); falls back to all members if everyone is away. */
+export function getActiveMembers<T extends { id: string; away?: boolean; is_away?: boolean }>(members: T[]): T[] {
+  const active = members.filter((m) => !isMemberAway(m));
+  return active.length > 0 ? active : [...members];
+}
+
+function rotateIds(ids: string[], shift: number): string[] {
+  if (ids.length === 0) return [];
+  const offset = ((shift % ids.length) + ids.length) % ids.length;
+  return [...ids.slice(offset), ...ids.slice(0, offset)];
+}
+
+/** Deterministic round-robin rotationOrder for task `taskIndex`: active pool first, away members appended. */
+export function buildRoundRobinRotationOrder(
+  activeIds: string[],
+  allIds: string[],
+  taskIndex: number,
+): string[] {
+  const dedupActive = Array.from(new Set(activeIds));
+  const dedupAll = Array.from(new Set(allIds));
+  const pool = dedupActive.length > 0 ? dedupActive : dedupAll;
+  const order = rotateIds(pool, taskIndex);
+  for (const id of dedupAll) {
+    if (!order.includes(id)) order.push(id);
+  }
+  return order;
+}
+
+/** Re-assigns a batch of chores deterministically round-robin across active room members. */
+export function distributeChoresRoundRobin(chores: Chore[], members: Member[]): Chore[] {
+  const allIds = members.map((m) => m.id);
+  const activeIds = getActiveMembers(members).map((m) => m.id);
+  return chores.map((c, idx) => {
+    const rotationOrder = buildRoundRobinRotationOrder(activeIds, allIds, idx);
+    return {
+      ...c,
+      rotationOrder,
+      currentAssigneeId: rotationOrder[0] ?? "",
+    };
+  });
+}
+
+/** Picks the next balanced round-robin turn assignment when adding a single chore manually. */
+export function buildNextChoreTurnAssignment(
+  existingChores: Chore[],
+  members: Member[],
+  now: Date = new Date(),
+): { rotationOrder: string[]; currentAssigneeId: string } {
+  const allIds = members.map((m) => m.id);
+  const activeIds = getActiveMembers(members).map((m) => m.id);
+  if (activeIds.length === 0) {
+    return { rotationOrder: allIds, currentAssigneeId: allIds[0] ?? "" };
+  }
+
+  const counts = new Map<string, number>(activeIds.map((id) => [id, 0]));
+  for (const c of existingChores) {
+    const effId = getEffectiveAssignee(c, members, now);
+    if (effId && counts.has(effId)) {
+      counts.set(effId, (counts.get(effId) ?? 0) + 1);
+    }
+  }
+
+  let minCount = Infinity;
+  for (const id of activeIds) {
+    const count = counts.get(id) ?? 0;
+    if (count < minCount) minCount = count;
+  }
+
+  const startOffset = existingChores.length % activeIds.length;
+  const rotatedPool = rotateIds(activeIds, startOffset);
+  const chosenId = rotatedPool.find((id) => (counts.get(id) ?? 0) === minCount) ?? rotatedPool[0];
+  const chosenIdx = Math.max(0, activeIds.indexOf(chosenId));
+  const rotationOrder = buildRoundRobinRotationOrder(activeIds, allIds, chosenIdx);
+
+  return {
+    rotationOrder,
+    currentAssigneeId: rotationOrder[0] ?? allIds[0] ?? "",
+  };
+}
+
+/** Valid deduplicated rotation order containing all existing members (preserving configured order first). */
 export function getValidOrder(task: Chore, members: Member[]): string[] {
   const existing = new Set(members.map((m) => m.id));
   const seen = new Set<string>();
@@ -140,23 +225,25 @@ export function getValidOrder(task: Chore, members: Member[]): string[] {
       valid.push(id);
     }
   }
-  if (valid.length === 0) return members.map((m) => m.id);
+  for (const m of members) {
+    if (!seen.has(m.id)) {
+      seen.add(m.id);
+      valid.push(m.id);
+    }
+  }
   return valid;
 }
 
 function isMemberActive(id: string | null | undefined, members: Member[]): boolean {
   if (!id) return false;
-  return members.some((m) => m.id === id && !m.away);
+  return members.some((m) => m.id === id && !isMemberAway(m));
 }
 
 function resolvePeriodMember(validOrder: string[], periodIndex: number, members: Member[]): string | null {
   if (validOrder.length === 0) return null;
-  const baseIdx = periodIndex % validOrder.length;
-  for (let offset = 0; offset < validOrder.length; offset++) {
-    const candidate = validOrder[(baseIdx + offset) % validOrder.length];
-    if (isMemberActive(candidate, members)) return candidate;
-  }
-  return validOrder[baseIdx];
+  const activeOrder = validOrder.filter((id) => isMemberActive(id, members));
+  const pool = activeOrder.length > 0 ? activeOrder : validOrder;
+  return pool[periodIndex % pool.length] ?? null;
 }
 
 export interface ShiftInfo {
@@ -229,8 +316,13 @@ export function getEffectiveAssignee(
   }
 
   // mode === "interval" | "event"
-  if (isMemberActive(task.currentAssigneeId, members) && validOrder.includes(task.currentAssigneeId)) {
-    return task.currentAssigneeId;
+  if (validOrder.includes(task.currentAssigneeId)) {
+    if (isMemberActive(task.currentAssigneeId, members)) {
+      return task.currentAssigneeId;
+    }
+    if (!validOrder.some((id) => isMemberActive(id, members))) {
+      return task.currentAssigneeId;
+    }
   }
   const startIdx = Math.max(0, validOrder.indexOf(task.currentAssigneeId));
   for (let offset = 1; offset <= validOrder.length; offset++) {
@@ -364,12 +456,14 @@ export function projectIntervalOnDate(
   const baseAssignee = getEffectiveAssignee(task, members, todayDate);
 
   const startIdx = baseAssignee ? Math.max(0, validOrder.indexOf(baseAssignee)) : 0;
+  const rotatedCycle: string[] = [];
   const activeCycle: string[] = [];
   for (let offset = 0; offset < validOrder.length; offset++) {
     const id = validOrder[(startIdx + offset) % validOrder.length];
+    rotatedCycle.push(id);
     if (isMemberActive(id, members)) activeCycle.push(id);
   }
-  const cycle = activeCycle.length > 0 ? activeCycle : validOrder;
+  const cycle = activeCycle.length > 0 ? activeCycle : rotatedCycle;
   const assigneeId = cycle[occurrenceIndex % cycle.length] ?? baseAssignee;
   return { assigneeId, occurrenceIndex };
 }
