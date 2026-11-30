@@ -273,23 +273,34 @@ export function PatunganPayModal({
   );
 }
 
-/** Manual Expense / Belanja Modal: defaults to pay-on-your-own (isPatungan: false); includes dynamic Bukti Foto / Struk uploader. */
+export interface ManualModalPrefill {
+  title?: string;
+  amount?: number;
+  category?: Category;
+  isPatungan?: boolean;
+}
+
+/** Manual Expense / Belanja Modal: defaults to pay-on-your-own (isPatungan: false); non-admin proof required when room requires proof, admin may skip. */
 export function ManualModal({
   state,
   activeMemberId,
+  memberRole,
+  prefill,
   onClose,
 }: {
   state: AppState;
   activeMemberId: string | null;
+  memberRole?: "admin" | "member";
+  prefill?: ManualModalPrefill | null;
   onClose: () => void;
 }) {
   const lang = useLang();
-  const isAdmin = !!activeMemberId && activeMemberId === state.adminMemberId;
-  const [title, setTitle] = useState("");
-  const [category, setCategory] = useState<Category>("Pangan");
-  const [amount, setAmount] = useState(0);
+  const isAdmin = memberRole ? memberRole === "admin" : !!activeMemberId && activeMemberId === state.adminMemberId;
+  const [title, setTitle] = useState(prefill?.title ?? "");
+  const [category, setCategory] = useState<Category>(prefill?.category ?? "Pangan");
+  const [amount, setAmount] = useState(prefill?.amount ?? 0);
   const [paidBy, setPaidBy] = useState(activeMemberId ?? state.members[0]?.id ?? "");
-  const [isPatungan, setIsPatungan] = useState(false);
+  const [isPatungan, setIsPatungan] = useState(Boolean(prefill?.isPatungan));
   const [parts, setParts] = useState<string[]>(state.members.filter((m) => !m.away).map((m) => m.id));
   const [proofImage, setProofImage] = useState<string | null>(null);
   const [ocrResult, setOcrResult] = useState<VerifyReceiptResult | null>(null);
@@ -297,12 +308,12 @@ export function ManualModal({
   const [err, setErr] = useState("");
 
   const effectivePaidBy = isAdmin ? paidBy : (activeMemberId ?? paidBy);
-  const requireTransactionProof = state.room.requireTransactionProof;
+  const requireProofForUser = state.room.requireTransactionProof && !isAdmin;
   const invalidReceipt = !!ocrResult && !ocrResult.isValidReceipt;
   const amountMismatch =
     !!proofImage && amount > 0 && !!ocrResult && (!ocrResult.isValidReceipt || !isReceiptAmountMatch(ocrResult.amount, amount));
   const blockedByProof =
-    verifying || (requireTransactionProof && (!proofImage || invalidReceipt)) || amountMismatch;
+    verifying || (requireProofForUser && (!proofImage || invalidReceipt)) || amountMismatch;
 
   function handleOcrResult(res: VerifyReceiptResult | null) {
     setOcrResult(res);
@@ -316,7 +327,7 @@ export function ManualModal({
 
   function submit() {
     if (verifying) return;
-    if (requireTransactionProof && (!proofImage || invalidReceipt)) {
+    if (requireProofForUser && (!proofImage || invalidReceipt)) {
       setErr(
         invalidReceipt
           ? tr(lang, "Foto tidak terbaca sebagai struk / bukti QRIS. Unggah bukti yang valid.", "Photo not recognized as a valid receipt / QRIS. Upload a valid proof.")
@@ -491,7 +502,7 @@ export function ManualModal({
         <ProofUploader
           id="mx-proof"
           value={proofImage}
-          required={requireTransactionProof}
+          required={requireProofForUser}
           expectedTask={title || undefined}
           expectedAmount={amount || undefined}
           ocrResult={ocrResult}
@@ -757,7 +768,14 @@ export function SejarahModal({
           </div>
         </div>
       </Modal>
-      {manual && <ManualModal state={state} activeMemberId={activeMemberId} onClose={() => setManual(false)} />}
+      {manual && (
+        <ManualModal
+          state={state}
+          activeMemberId={activeMemberId}
+          memberRole={memberRole}
+          onClose={() => setManual(false)}
+        />
+      )}
       {lightbox && (
         <ProofLightbox
           src={lightbox.src}
@@ -777,11 +795,13 @@ export function SejarahModal({
 export function PatunganModal({
   state,
   activeMemberId,
+  memberRole,
   isReadOnlyDemo = false,
   onClose,
 }: {
   state: AppState;
   activeMemberId: string | null;
+  memberRole?: "admin" | "member";
   isReadOnlyDemo?: boolean;
   onClose: () => void;
 }) {
@@ -943,7 +963,14 @@ export function PatunganModal({
           onClose={() => setPaying(null)}
         />
       )}
-      {manual && <ManualModal state={state} activeMemberId={activeMemberId} onClose={() => setManual(false)} />}
+      {manual && (
+        <ManualModal
+          state={state}
+          activeMemberId={activeMemberId}
+          memberRole={memberRole}
+          onClose={() => setManual(false)}
+        />
+      )}
     </>
   );
 }

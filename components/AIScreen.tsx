@@ -35,7 +35,7 @@ import { BudgetChartCard } from "./ChatCards";
 import CalendarModal from "./CalendarModal";
 import BudgetAnalyticsModal, { type AnalyticsTab } from "./BudgetAnalyticsModal";
 import DemoClockPopover from "./DemoClockPopover";
-import { ChoresModal, ManualModal, PatunganModal, SejarahModal } from "./Modals";
+import { ChoresModal, ManualModal, type ManualModalPrefill, PatunganModal, SejarahModal } from "./Modals";
 import {
   getA11yServerSnapshot,
   getA11ySnapshot,
@@ -736,6 +736,7 @@ export default function AIScreen({
   const [thinking, setThinking] = useState(false);
   const [clockPopoverOpen, setClockPopoverOpen] = useState(false);
   const [analyticsTab, setAnalyticsTab] = useState<AnalyticsTab>("budget");
+  const [manualPrefill, setManualPrefill] = useState<ManualModalPrefill | null>(null);
   const [modal, setModal] = useState<"sejarah" | "calendar" | "chores" | "patungan" | "manual" | "analytics" | null>(
     null,
   );
@@ -1032,6 +1033,7 @@ export default function AIScreen({
         reply?: string;
         card?: InlineChatCardType | null;
         action?: ChatAction | null;
+        prefillExpense?: ManualModalPrefill | null;
         error?: string;
       };
       if (!res.ok || !data.reply) {
@@ -1039,6 +1041,15 @@ export default function AIScreen({
           data.error || "Asisten AI sedang sibuk dan belum bisa merespons. Silakan kirim ulang pesanmu.";
         console.error("[AIScreen] /api/chat error:", res.status, errMsg);
         updateState((s) => pushMsg(s, "assistant", errMsg));
+        return false;
+      }
+
+      if (data.prefillExpense) {
+        updateState((s) => pushMsg(s, "assistant", data.reply!));
+        if (!isAdmin) {
+          setManualPrefill(data.prefillExpense);
+          setModal("manual");
+        }
         return false;
       }
 
@@ -1194,22 +1205,24 @@ export default function AIScreen({
       if (action.type === "LOG_EXPENSE") {
         const amount =
           typeof action.amount === "number" && action.amount > 0 ? action.amount : (ocrResult?.amount ?? 0);
-        if (amount > 0 && latestAfterUser.room.requireTransactionProof && !validProof) {
-          updateState((s) =>
-            pushMsg(
-              s,
-              "assistant",
-              tr(
-                lang,
-                "Kamar ini mewajibkan foto struk atau bukti QRIS yang valid untuk setiap catatan pengeluaran (termasuk Admin Kamar). Lampirkan foto lewat ikon klip di kolom chat atau gunakan **Catat Aktivitas**.",
-                "This room requires a valid receipt or QRIS photo for every expense (including Room Admins). Attach a photo via the paperclip icon or use **Log Activity**.",
-              ),
-              { card: { type: "manual_cta" } },
-            ),
-          );
+        const isPatungan =
+          Boolean(action.isPatungan) || /\b(patungan|bagi rata|patung|split)\b/i.test(trimmedText);
+        const title =
+          action.title?.trim() ||
+          ocrResult?.itemGuess ||
+          (isPatungan ? tr(lang, "Patungan", "Split Bill") : "Pengeluaran");
+        const category = action.category ?? guessCategory(`${title} ${trimmedText}`);
+
+        if (amount > 0 && latestAfterUser.room.requireTransactionProof && !isAdmin && !validProof) {
+          const msg = isPatungan
+            ? tr(lang, "Unggah bukti struk/QRIS untuk patungan ini dulu.", "Upload a receipt/QRIS proof for this split bill first.")
+            : tr(lang, "Unggah bukti struk/QRIS untuk pengeluaran ini dulu.", "Upload a receipt/QRIS proof for this expense first.");
+          updateState((s) => pushMsg(s, "assistant", msg));
+          setManualPrefill({ title, amount, category, isPatungan });
+          setModal("manual");
           return false;
         }
-        if (validProof) {
+        if (validProof && !isPatungan) {
           const matchedTask = findMatchingPaidTask(
             latestAfterUser,
             me.id,
@@ -1256,12 +1269,12 @@ export default function AIScreen({
           latestAfterUser.chores,
           `${action.title ?? ""} ${trimmedText}`.toLowerCase(),
         );
-        if (matchedEventChore?.mode === "event" && maybePromptDuplicate(matchedEventChore.id, amount)) {
+        if (!isPatungan && matchedEventChore?.mode === "event" && maybePromptDuplicate(matchedEventChore.id, amount)) {
           return false;
         }
         usedReceipt = !!(receipt || proofImage);
-        const title = action.title?.trim() || ocrResult?.itemGuess || "Pengeluaran";
-        const category = action.category ?? guessCategory(`${title} ${trimmedText}`);
+        const activeIds = latestAfterUser.members.filter((m) => !m.away).map((m) => m.id);
+        if (!activeIds.includes(me.id)) activeIds.push(me.id);
         updateState((s) =>
           logEntry(s, {
             title,
@@ -1269,10 +1282,13 @@ export default function AIScreen({
             amount,
             paidBy: me.id,
             activeMemberId: me.id,
+            isPatungan,
+            participants: isPatungan ? activeIds : undefined,
             receipt: receipt ?? undefined,
             proofImage: proofImage ?? undefined,
             ocrSummary,
-            customReply: data.reply,
+            customReply: isPatungan ? undefined : data.reply,
+            lang,
           }),
         );
         return usedReceipt;
@@ -1780,7 +1796,17 @@ export default function AIScreen({
       </div>
 
       {modal === "manual" && !isReadOnlyDemo && (
-        <ManualModal state={state} activeMemberId={activeMemberId} onClose={() => setModal(null)} />
+        <ManualModal
+          key={manualPrefill ? JSON.stringify(manualPrefill) : "empty"}
+          state={state}
+          activeMemberId={activeMemberId}
+          memberRole={memberRole}
+          prefill={manualPrefill}
+          onClose={() => {
+            setManualPrefill(null);
+            setModal(null);
+          }}
+        />
       )}
       {modal === "sejarah" && (
         <SejarahModal
@@ -1818,6 +1844,7 @@ export default function AIScreen({
         <PatunganModal
           state={state}
           activeMemberId={activeMemberId}
+          memberRole={memberRole}
           isReadOnlyDemo={isReadOnlyDemo}
           onClose={() => setModal(null)}
         />

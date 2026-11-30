@@ -184,6 +184,7 @@ export interface ChatAction {
   title?: string;
   amount?: number;
   category?: Category;
+  isPatungan?: boolean;
   targetMemberId?: string;
   isAway?: boolean;
   modal?: "giliran" | "sejarah" | "kalender" | "patungan" | "catat" | "pengaturan";

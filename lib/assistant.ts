@@ -50,6 +50,29 @@ function titleCase(s: string, lang: Lang): string {
   return t ? t.charAt(0).toUpperCase() + t.slice(1) : tr(lang, "Pengeluaran", "Expense");
 }
 
+export function parseChatExpenseIntent(
+  text: string,
+  lang: Lang = "id",
+): { title: string; amount: number; category: Category; isPatungan: boolean } | null {
+  const amt = parseAmount(text);
+  if (!amt || amt.amount <= 0) return null;
+  const t = text.toLowerCase();
+  const isPatungan = /\b(patungan|bagi rata|patung|split)\b/i.test(t);
+  const cleaned = titleCase(
+    text
+      .replace(amt.match, " ")
+      .replace(/\b(beli|bayar|bayarin|catat|untuk|buat|tadi|rp|patungan|patung|bagi|rata|bought|buy|paid|log|split)\b/gi, " "),
+    lang,
+  );
+  const title = cleaned || (isPatungan ? tr(lang, "Patungan", "Split Bill") : tr(lang, "Pengeluaran", "Expense"));
+  return {
+    title,
+    amount: amt.amount,
+    category: guessCategory(text),
+    isPatungan,
+  };
+}
+
 const STOP_WORDS = new Set([
   "dan",
   "atau",
@@ -645,60 +668,59 @@ export function respond(
     };
   }
 
-  const amt = parseAmount(text);
-  if (amt) {
-    if (s.room.requireTransactionProof && !validProofForPaid) {
+  const parsedExp = parseChatExpenseIntent(text, lang);
+  if (parsedExp) {
+    if (parsedExp.amount > 0 && validProofForPaid && ocrResult && !isReceiptAmountMatch(ocrResult.amount, parsedExp.amount)) {
+      return {
+        state: pushMsg(s, "assistant", formatReceiptMismatchMsg(ocrResult.amount, parsedExp.amount, lang)),
+        usedReceipt: false,
+      };
+    }
+
+    if (parsedExp.amount > 0 && s.room.requireTransactionProof && !isAdmin && !validProofForPaid) {
       return {
         state: pushMsg(
           s,
           "assistant",
-          tr(
-            lang,
-            "Kamar ini mewajibkan bukti transaksi yang valid untuk setiap pengeluaran. Lampirkan foto struk/QRIS lewat ikon klip di kolom chat lalu kirim ulang, atau gunakan tombol **Catat Aktivitas**.",
-            "This room requires a valid transaction receipt for every expense. Attach a receipt/QRIS photo via the paperclip icon and resend, or use **Log Activity**.",
-          ),
+          parsedExp.isPatungan
+            ? tr(
+                lang,
+                "Unggah bukti struk/QRIS untuk patungan ini dulu.",
+                "Upload a receipt/QRIS proof for this split bill first.",
+              )
+            : tr(
+                lang,
+                "Unggah bukti struk/QRIS untuk pengeluaran ini dulu.",
+                "Upload a receipt/QRIS proof for this expense first.",
+              ),
           { card: { type: "manual_cta" } },
         ),
         usedReceipt: false,
       };
     }
 
-    if (amt.amount > 0 && validProofForPaid && ocrResult && !isReceiptAmountMatch(ocrResult.amount, amt.amount)) {
-      return {
-        state: pushMsg(s, "assistant", formatReceiptMismatchMsg(ocrResult.amount, amt.amount, lang)),
-        usedReceipt: false,
-      };
-    }
-
-    const wantsPatungan = /\b(patungan|bagi rata|patung|split)\b/i.test(t);
     const matchedChore = matchChoreByText(s.chores, t);
     if (!forceDuplicate && matchedChore?.mode === "event") {
       const dup = checkRollingDuplicatePurchase(s, matchedChore.id, now, lang);
       if (dup) {
-        const payload = buildDuplicateConfirmReply(dup, amt.amount, text, lang);
+        const payload = buildDuplicateConfirmReply(dup, parsedExp.amount, text, lang);
         return {
           state: pushMsg(s, "assistant", payload.reply, { card: payload.card }),
           usedReceipt: false,
         };
       }
     }
-    const title = titleCase(
-      text
-        .replace(amt.match, " ")
-        .replace(/\b(beli|bayar|bayarin|catat|untuk|buat|tadi|rp|patungan|bagi|rata|bought|buy|paid|log|split)\b/gi, " "),
-      lang,
-    );
     const activeIds = s.members.filter((m) => !m.away).map((m) => m.id);
     if (!activeIds.includes(me.id)) activeIds.push(me.id);
 
     const state = logEntry(s, {
-      title,
-      category: guessCategory(text),
-      amount: amt.amount,
+      title: parsedExp.title,
+      category: parsedExp.category,
+      amount: parsedExp.amount,
       paidBy: me.id,
       activeMemberId: me.id,
-      isPatungan: wantsPatungan,
-      participants: wantsPatungan ? activeIds : undefined,
+      isPatungan: parsedExp.isPatungan,
+      participants: parsedExp.isPatungan ? activeIds : undefined,
       receipt: receipt ?? undefined,
       proofImage: proofImage ?? undefined,
       ocrSummary,

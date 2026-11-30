@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { parseChatExpenseIntent } from "@/lib/assistant";
 import { budgetSnapshot } from "@/lib/budget";
 import { formatReceiptMismatchMsg, formatRp, isReceiptAmountMatch } from "@/lib/format";
 import { callGroqJson } from "@/lib/groq-client";
@@ -272,6 +273,9 @@ function sanitizeAction(raw: unknown): ChatAction | null {
   if (typeof obj.category === "string" && VALID_CATEGORIES.has(obj.category as Category)) {
     action.category = obj.category as Category;
   }
+  if (typeof obj.isPatungan === "boolean") {
+    action.isPatungan = obj.isPatungan;
+  }
   if (typeof obj.targetMemberId === "string" && obj.targetMemberId.trim()) {
     action.targetMemberId = obj.targetMemberId.trim();
   }
@@ -382,13 +386,14 @@ ATURAN KETAT:
 
 AKSI & KARTU INLINE:
 - Mode shift berputar otomatis; JANGAN pakai COMPLETE_TASK untuk shift.
-- Jika BuktiWajib=YA dan cost>0 tanpa foto valid (termasuk Admin), set action:null dan minta unggah struk/QRIS.
+- Jika BuktiWajib=YA dan cost>0 tanpa foto valid: COMPLETE_TASK wajib minta unggah struk/QRIS (action:null); untuk LOG_EXPENSE, Admin boleh langsung catat tanpa foto sedangkan Non-Admin perlu unggah bukti dulu.
 - Jika foto valid cocok dengan tugas berbayar aktif, pakai COMPLETE_TASK dengan taskId & amount OCR.
+- Jika pengguna mencatat pengeluaran baru atau patungan baru (misal "patungan 150rb wifi", "patungan wifi 150rb", "beli galon 20rb"), pakai action LOG_EXPENSE (set isPatungan:true bila ada kata patungan/bagi rata/split) agar langsung tercatat — jangan hanya menampilkan card:"patungan".
 - Non-Admin tidak boleh menyelesaikan tugas orang lain (set action:null).
 - Field \`card\` (tampil inline di chat):
   * pertanyaan giliran/piket/jadwal -> card:"chores", action:null
   * pertanyaan sejarah/aktivitas/catatan pengeluaran -> card:"sejarah", action:null
-  * pertanyaan patungan/tagihan -> card:"patungan", action:null
+  * pertanyaan status patungan/tagihan aktif -> card:"patungan", action:null
   * pertanyaan status budget/anggaran -> card:"budget", action:null
   * pertanyaan grafik/rincian/chart pengeluaran -> card:"budget_chart", action:null
   * pertanyaan kalender/jadwal mingguan -> card:"calendar_cta", action:null
@@ -397,7 +402,7 @@ AKSI & KARTU INLINE:
 - DILARANG mengembalikan OPEN_MODAL untuk giliran, sejarah, patungan, budget, atau kalender.
 
 Balas HANYA 1 JSON valid:
-{"reply":"balasan","card":null|"chores"|"sejarah"|"patungan"|"budget"|"budget_chart"|"calendar_cta"|"manual_cta"|"responsibility","action":null|{"type":"COMPLETE_TASK"|"LOG_EXPENSE"|"TOGGLE_AWAY","taskId?":"id","title?":"judul","amount?":20000,"category?":"Air"|"Listrik"|"Pangan"|"Kebersihan"|"Lainnya","targetMemberId?":"id","isAway?":true}}`;
+{"reply":"balasan","card":null|"chores"|"sejarah"|"patungan"|"budget"|"budget_chart"|"calendar_cta"|"manual_cta"|"responsibility","action":null|{"type":"COMPLETE_TASK"|"LOG_EXPENSE"|"TOGGLE_AWAY","taskId?":"id","title?":"judul","amount?":20000,"category?":"Air"|"Listrik"|"Pangan"|"Kebersihan"|"Lainnya","isPatungan?":true,"targetMemberId?":"id","isAway?":true}}`;
 
   // Pass only the last 4 short user/assistant turns (truncated to 200 chars each, no bulky metadata)
   const rawHistory = (roomState.chatMessages ?? []).filter(
@@ -462,6 +467,38 @@ Balas HANYA 1 JSON valid:
 
   let action = sanitizeAction(parsed.action);
   let finalReply = replyText;
+  let prefillExpense: { title: string; amount: number; category: Category; isPatungan: boolean } | null = null;
+
+  const explicitExpense = parseChatExpenseIntent(message, lang);
+  const isChoreOrViewQuery =
+    /(selesai|beres|done|finished|completed|tukar|swap|kalender|jadwal|giliran|laporan|budget|anggaran|grafik|chart|sejarah|history)/i.test(
+      message,
+    );
+
+  if (
+    (!action || action.type === "OPEN_MODAL") &&
+    explicitExpense &&
+    explicitExpense.amount >= 100 &&
+    (explicitExpense.isPatungan || !isChoreOrViewQuery)
+  ) {
+    action = {
+      type: "LOG_EXPENSE",
+      title: explicitExpense.title,
+      amount: explicitExpense.amount,
+      category: explicitExpense.category,
+      isPatungan: explicitExpense.isPatungan,
+    };
+    cardType = null;
+  } else if (action?.type === "LOG_EXPENSE") {
+    const patFromMsg = /\b(patungan|bagi rata|patung|split)\b/i.test(message);
+    action = {
+      ...action,
+      isPatungan: action.isPatungan ?? (patFromMsg || undefined),
+      title: action.title?.trim() || explicitExpense?.title,
+      amount: action.amount && action.amount > 0 ? action.amount : explicitExpense?.amount,
+      category: action.category ?? explicitExpense?.category,
+    };
+  }
 
   if (action?.type === "COMPLETE_TASK" && action.taskId) {
     const matchedTask = roomState.chores.find((c) => c.id === action?.taskId);
@@ -479,6 +516,34 @@ Balas HANYA 1 JSON valid:
     }
   }
 
+  if (action?.type === "LOG_EXPENSE") {
+    const expAmount =
+      typeof action.amount === "number" && action.amount > 0 ? action.amount : (ocrResult?.amount ?? 0);
+    const isPat = Boolean(action.isPatungan);
+    if (
+      expAmount > 0 &&
+      roomState.room.requireTransactionProof &&
+      !isRoomAdmin &&
+      (!hasProofImage || ocrResult?.isValidReceipt === false)
+    ) {
+      prefillExpense = {
+        title: action.title?.trim() || explicitExpense?.title || (isPat ? "Patungan" : "Pengeluaran"),
+        amount: expAmount,
+        category: action.category ?? explicitExpense?.category ?? "Lainnya",
+        isPatungan: isPat,
+      };
+      finalReply = isPat
+        ? lang === "en"
+          ? "Upload a receipt/QRIS proof for this split bill first."
+          : "Unggah bukti struk/QRIS untuk patungan ini dulu."
+        : lang === "en"
+          ? "Upload a receipt/QRIS proof for this expense first."
+          : "Unggah bukti struk/QRIS untuk pengeluaran ini dulu.";
+      action = null;
+      cardType = null;
+    }
+  }
+
   // Never allow OPEN_MODAL for view intents; convert them cleanly to inline cards
   if (action?.type === "OPEN_MODAL") {
     const mapped = action.modal ? MODAL_TO_CARD[action.modal] : undefined;
@@ -490,7 +555,7 @@ Balas HANYA 1 JSON valid:
     }
   }
 
-  if (!cardType && !action) {
+  if (!cardType && !action && !prefillExpense) {
     cardType = inferInlineCardFromMessage(message, roomState);
   }
 
@@ -498,5 +563,6 @@ Balas HANYA 1 JSON valid:
     reply: finalReply,
     card: cardType,
     action,
+    prefillExpense,
   });
 }

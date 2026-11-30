@@ -540,7 +540,14 @@ export default function ChatCardView({
             {tr(lang, "Catat Aktivitas", "Log Activity")}
           </button>
         </div>
-        {manual && <ManualModal state={state} activeMemberId={activeMemberId} onClose={() => setManual(false)} />}
+        {manual && (
+          <ManualModal
+            state={state}
+            activeMemberId={activeMemberId}
+            memberRole={memberRole}
+            onClose={() => setManual(false)}
+          />
+        )}
       </>
     );
   }
