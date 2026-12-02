@@ -377,10 +377,23 @@ export default function BudgetAnalyticsModal({
               </div>
               <RichText text={budgetInsight} members={state.members} />
               {(() => {
+                const projSpend = consumption.projection.projectedSpend;
+                if (projSpend === null) {
+                  return (
+                    <p
+                      data-tutorial="consumption-projection"
+                      className="mt-2 border-t border-line pt-2 text-[12px] font-medium text-muted"
+                    >
+                      {tr(
+                        lang,
+                        "Proyeksi akhir bulan: Belum cukup data (tersedia mulai tanggal 7)",
+                        "End-of-month projection: Not enough data yet (available from day 7)",
+                      )}
+                    </p>
+                  );
+                }
                 const hasCap = state.room.budget > 0;
-                const projPct = hasCap
-                  ? Math.round((consumption.projection.projectedSpend / state.room.budget) * 100)
-                  : null;
+                const projPct = hasCap ? Math.round((projSpend / state.room.budget) * 100) : null;
                 const projColor =
                   projPct === null
                     ? "text-muted"
@@ -396,8 +409,8 @@ export default function BudgetAnalyticsModal({
                   >
                     {tr(
                       lang,
-                      `Proyeksi akhir bulan: ${formatRp(consumption.projection.projectedSpend)}`,
-                      `End-of-month projection: ${formatRp(consumption.projection.projectedSpend)}`,
+                      `Proyeksi akhir bulan: ${formatRp(projSpend)}`,
+                      `End-of-month projection: ${formatRp(projSpend)}`,
                     )}
                     {projPct !== null
                       ? ` (${projPct}% ${tr(lang, "dari batas", "of cap")})`

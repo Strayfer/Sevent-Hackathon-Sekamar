@@ -1394,10 +1394,18 @@ export default function AIScreen({
     const cur = getSnapshot() ?? state;
     const rep = buildResponsibilityReport(cur, getEffectiveNow(isAdmin).getTime(), lang);
     const nonEssStatus = rep.nonEssential.status === "boros" ? "Boros" : "Hemat";
+    const projSummaryId =
+      rep.projection.projectedSpend !== null
+        ? `proyeksi **${formatRp(rep.projection.projectedSpend)}**`
+        : "proyeksi akhir bulan belum cukup data (tersedia mulai tanggal 7)";
+    const projSummaryEn =
+      rep.projection.projectedSpend !== null
+        ? `projected **${formatRp(rep.projection.projectedSpend)}**`
+        : "end-of-month projection not enough data yet (available from day 7)";
     const summary = tr(
       lang,
-      `Ringkasan **Utilitas & Non-Esensial (${rep.monthLabel})**: total **${formatRp(rep.totalSpend)}**, proyeksi **${formatRp(rep.projection.projectedSpend)}**, non-esensial **${formatRp(rep.nonEssential.nonEssentialSpend)}** (**${rep.nonEssential.shareOfSpendPct}%** · **${nonEssStatus}**).`,
-      `**Utilities & Non-Essential (${rep.monthLabel})** summary: total **${formatRp(rep.totalSpend)}**, projected **${formatRp(rep.projection.projectedSpend)}**, non-essential **${formatRp(rep.nonEssential.nonEssentialSpend)}** (**${rep.nonEssential.shareOfSpendPct}%** · **${nonEssStatus}**).`,
+      `Ringkasan **Utilitas & Non-Esensial (${rep.monthLabel})**: total **${formatRp(rep.totalSpend)}**, ${projSummaryId}, non-esensial **${formatRp(rep.nonEssential.nonEssentialSpend)}** (**${rep.nonEssential.shareOfSpendPct}%** · **${nonEssStatus}**).`,
+      `**Utilities & Non-Essential (${rep.monthLabel})** summary: total **${formatRp(rep.totalSpend)}**, ${projSummaryEn}, non-essential **${formatRp(rep.nonEssential.nonEssentialSpend)}** (**${rep.nonEssential.shareOfSpendPct}%** · **${nonEssStatus}**).`,
     );
     updateState((s) => pushMsg(s, "assistant", summary, { card: { type: "responsibility" } }));
   }

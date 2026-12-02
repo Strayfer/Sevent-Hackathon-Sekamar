@@ -298,10 +298,13 @@ export interface PreviousMonthComparison {
   deltaPct: number | null;
 }
 
+export const PROJECTION_MIN_DAY_OF_MONTH = 7;
+
 export interface ConsumptionProjection {
-  projectedSpend: number;
+  projectedSpend: number | null;
   daysElapsed: number;
   daysInMonth: number;
+  ready: boolean;
 }
 
 export interface ResourceEventStat {
@@ -508,10 +511,12 @@ export function computeConsumptionAnalytics(
 
   const daysElapsed = Math.max(1, nowWib.day);
   const daysInMonth = new Date(nowWib.year, nowWib.month, 0).getDate();
+  const ready = daysElapsed >= PROJECTION_MIN_DAY_OF_MONTH;
   const projection: ConsumptionProjection = {
-    projectedSpend: Math.round((currentMonthSpend / daysElapsed) * daysInMonth),
+    projectedSpend: ready ? Math.round((currentMonthSpend / daysElapsed) * daysInMonth) : null,
     daysElapsed,
     daysInMonth,
+    ready,
   };
 
   const resourceEvents: ResourceEventStat[] = CONSUMPTION_CATEGORIES.map((meta, idx) => {
@@ -674,7 +679,7 @@ export function computeConsumptionAnalytics(
     }
   }
 
-  if (state.room.budget > 0 && currentMonthSpend > 0) {
+  if (state.room.budget > 0 && currentMonthSpend > 0 && projection.projectedSpend !== null) {
     const projPct = Math.round((projection.projectedSpend / state.room.budget) * 100);
     insights.push(
       tr(
@@ -770,7 +775,15 @@ export function buildResponsibilityWaText(
     `${tr(lang, "Total belanja", "Total spend")}: ${formatRp(report.totalSpend)} (${report.purchaseCount} ${tr(lang, "transaksi", "purchases")})`,
   ];
 
-  if (report.budgetTarget > 0) {
+  if (report.projection.projectedSpend === null) {
+    lines.push(
+      tr(
+        lang,
+        "Proyeksi akhir bulan: Belum cukup data (tersedia mulai tanggal 7)",
+        "End-of-month projection: Not enough data yet (available from day 7)",
+      ),
+    );
+  } else if (report.budgetTarget > 0) {
     const pct = Math.round((report.projection.projectedSpend / report.budgetTarget) * 100);
     lines.push(
       `${tr(lang, "Proyeksi akhir bulan", "End-of-month projection")}: ${formatRp(report.projection.projectedSpend)} (${pct}% ${tr(lang, "dari anggaran", "of budget")} ${formatRp(report.budgetTarget)})`,

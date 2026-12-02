@@ -1953,7 +1953,8 @@ export default function SetupScreen({
                 {(() => {
                   const consSnap = computeConsumptionAnalytics(state, now, "this_month", lang);
                   const projSpend = consSnap.projection.projectedSpend;
-                  const projPct = room.budget > 0 ? Math.round((projSpend / room.budget) * 100) : null;
+                  const projPct =
+                    projSpend !== null && room.budget > 0 ? Math.round((projSpend / room.budget) * 100) : null;
                   const projTone =
                     projPct === null
                       ? "text-muted"
@@ -2021,11 +2022,17 @@ export default function SetupScreen({
                               />
                             </div>
                             <p className={`rp tabular-nums mt-2 text-xs font-medium ${projTone}`}>
-                              {tr(
-                                lang,
-                                `Proyeksi akhir bulan: ${formatRp(projSpend)} (${projPct}% dari batas)`,
-                                `End-of-month projection: ${formatRp(projSpend)} (${projPct}% of cap)`,
-                              )}
+                              {projSpend === null
+                                ? tr(
+                                    lang,
+                                    "Proyeksi akhir bulan: Belum cukup data (tersedia mulai tanggal 7)",
+                                    "End-of-month projection: Not enough data yet (available from day 7)",
+                                  )
+                                : tr(
+                                    lang,
+                                    `Proyeksi akhir bulan: ${formatRp(projSpend)} (${projPct}% dari batas)`,
+                                    `End-of-month projection: ${formatRp(projSpend)} (${projPct}% of cap)`,
+                                  )}
                             </p>
                           </div>
                         ) : (
@@ -2042,11 +2049,17 @@ export default function SetupScreen({
                               {tr(lang, "Terpakai bulan ini:", "Spent this month:")} {formatRp(bSnap.total)}
                             </p>
                             <p className="rp tabular-nums mt-1 text-xs text-muted">
-                              {tr(
-                                lang,
-                                `Proyeksi akhir bulan: ${formatRp(projSpend)} (${consSnap.projection.daysElapsed}/${consSnap.projection.daysInMonth} hari)`,
-                                `End-of-month projection: ${formatRp(projSpend)} (${consSnap.projection.daysElapsed}/${consSnap.projection.daysInMonth} days)`,
-                              )}
+                              {projSpend === null
+                                ? tr(
+                                    lang,
+                                    "Proyeksi akhir bulan: Belum cukup data (tersedia mulai tanggal 7)",
+                                    "End-of-month projection: Not enough data yet (available from day 7)",
+                                  )
+                                : tr(
+                                    lang,
+                                    `Proyeksi akhir bulan: ${formatRp(projSpend)} (${consSnap.projection.daysElapsed}/${consSnap.projection.daysInMonth} hari)`,
+                                    `End-of-month projection: ${formatRp(projSpend)} (${consSnap.projection.daysElapsed}/${consSnap.projection.daysInMonth} days)`,
+                                  )}
                             </p>
                           </div>
                         )}

@@ -1053,16 +1053,19 @@ export default function ChatCardView({
     const report = buildResponsibilityReport(state, now, lang);
     const waText = buildResponsibilityWaText(report, lang);
     const waHref = buildWhatsAppDeepLink(waText);
+    const projSpend = report.projection.projectedSpend;
     const projPct =
-      report.budgetTarget > 0 ? Math.round((report.projection.projectedSpend / report.budgetTarget) * 100) : null;
+      projSpend !== null && report.budgetTarget > 0 ? Math.round((projSpend / report.budgetTarget) * 100) : null;
     const projCls =
-      projPct === null
-        ? "text-fg"
-        : projPct > 100
-          ? "text-bad"
-          : projPct >= 80
-            ? "text-warn"
-            : "text-ok";
+      projSpend === null
+        ? "text-muted font-medium"
+        : projPct === null
+          ? "text-fg font-semibold"
+          : projPct > 100
+            ? "text-bad font-semibold"
+            : projPct >= 80
+              ? "text-warn font-semibold"
+              : "text-ok font-semibold";
 
     const nonEss = report.nonEssential;
     const isBoros = nonEss.status === "boros";
@@ -1089,9 +1092,14 @@ export default function ChatCardView({
           </div>
           <div>
             <p className="text-subtle">{tr(lang, "Proyeksi Akhir Bulan", "EOM Projection")}</p>
-            <p className={`rp font-semibold ${projCls}`}>
-              {formatRp(report.projection.projectedSpend)}
-              {projPct !== null ? ` (${projPct}%)` : ""}
+            <p className={`rp tabular-nums ${projCls}`}>
+              {projSpend === null
+                ? tr(
+                    lang,
+                    "Belum cukup data (tersedia mulai tanggal 7)",
+                    "Not enough data yet (available from day 7)",
+                  )
+                : `${formatRp(projSpend)}${projPct !== null ? ` (${projPct}%)` : ""}`}
             </p>
           </div>
           {report.topCategory && (
