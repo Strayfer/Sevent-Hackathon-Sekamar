@@ -140,6 +140,34 @@ export default function Page() {
     return res.rooms.filter((r) => Boolean(r.roomCode) && Boolean(userId));
   }, []);
 
+  const refreshActiveMembership = useCallback(
+    async (roomCode: string, userId: string) => {
+      const [rows] = await Promise.all([
+        fetchRoomMemberships(roomCode),
+        refreshUserRooms(userId),
+      ]);
+      const mine = rows.find((r) => r.user_id === userId);
+      if (mine) {
+        setActiveMembership((prev) => {
+          if (
+            prev &&
+            prev.roomCode === mine.room_code &&
+            prev.memberId === mine.member_id &&
+            prev.role === mine.role
+          ) {
+            return prev;
+          }
+          return {
+            roomCode: mine.room_code,
+            memberId: mine.member_id,
+            role: mine.role,
+          };
+        });
+      }
+    },
+    [refreshUserRooms],
+  );
+
   useEffect(() => {
     const user = authSession?.user;
     if (!mounted || !user) return;
@@ -246,6 +274,51 @@ export default function Page() {
       unsubscribe();
     };
   }, [mounted, authSession?.user, activeRoomCode, refreshUserRooms]);
+
+  // 4b. Keep trusted role & room list synced whenever state.adminMemberId changes (e.g. Realtime admin transfer)
+  const stateRoomCode = state?.roomCode ?? null;
+  const stateAdminMemberId = state?.adminMemberId ?? null;
+  useEffect(() => {
+    const userId = authSession?.user?.id;
+    if (!mounted || !userId || !activeMembership || !stateRoomCode || stateRoomCode !== activeMembership.roomCode) {
+      return;
+    }
+    const shouldBeAdmin = Boolean(stateAdminMemberId) && stateAdminMemberId === activeMembership.memberId;
+    const isCurrentlyAdmin = activeMembership.role === "admin";
+    if (shouldBeAdmin === isCurrentlyAdmin) return;
+
+    let cancelled = false;
+    void (async () => {
+      const [rows] = await Promise.all([
+        fetchRoomMemberships(activeMembership.roomCode),
+        refreshUserRooms(userId),
+      ]);
+      if (cancelled) return;
+      const mine = rows.find((r) => r.user_id === userId);
+      if (mine) {
+        setActiveMembership((prev) => {
+          if (!prev || prev.roomCode !== mine.room_code) return prev;
+          if (prev.memberId === mine.member_id && prev.role === mine.role) return prev;
+          return {
+            roomCode: mine.room_code,
+            memberId: mine.member_id,
+            role: mine.role,
+          };
+        });
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    mounted,
+    authSession?.user?.id,
+    activeMembership,
+    stateRoomCode,
+    stateAdminMemberId,
+    refreshUserRooms,
+  ]);
 
   // Switch cleanly between SetupScreen and AIScreen as the guided tutorial steps progress
   useEffect(() => {
@@ -477,6 +550,7 @@ export default function Page() {
             closeTutorialWithoutComplete();
             setView("hub");
           }}
+          onAdminTransferred={() => refreshActiveMembership(activeMembership.roomCode, profile.id)}
           onBeforeDeleteRoom={(roomCode) => {
             selfDeletingRoomRef.current = roomCode;
           }}

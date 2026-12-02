@@ -231,11 +231,11 @@ export function BudgetChartCard({
       {target > 0 && (
         <div className="mt-3 rounded-xl border border-line bg-surface2 px-3 py-2.5">
           <div className="flex items-center justify-between gap-2 text-xs">
-            <span className="rp text-muted">
+            <span className="rp tabular-nums text-muted">
               <strong className="font-semibold text-fg">{formatRp(total)}</strong> / {formatRp(target)}
             </span>
             <span
-              className={`rp font-semibold ${
+              className={`rp tabular-nums font-semibold ${
                 bSnap.status === "lewat" ? "text-bad" : bSnap.status === "hampir" ? "text-warn" : "text-ok"
               }`}
             >
@@ -277,7 +277,7 @@ export function BudgetChartCard({
             </svg>
             <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-3 text-center">
               <span className="text-[10px] font-medium text-subtle">{tr(lang, "Total", "Total")}</span>
-              <span className="rp text-xs font-semibold text-muted">{formatRp(0)}</span>
+              <span className="rp tabular-nums text-xs font-semibold text-muted">{formatRp(0)}</span>
             </div>
           </div>
           <p className="text-xs text-muted">
@@ -331,11 +331,11 @@ export function BudgetChartCard({
               <span className="max-w-full truncate text-[10.5px] font-medium text-subtle">
                 {activeSlice ? activeSlice.label : tr(lang, "Total Bulan Ini", "This Month Total")}
               </span>
-              <span className="rp mt-0.5 text-[13px] font-semibold leading-tight text-fg">
+              <span className="rp tabular-nums mt-0.5 text-[13px] font-semibold leading-tight text-fg">
                 {formatRp(activeSlice ? activeSlice.amount : total)}
               </span>
               {activeSlice && (
-                <span className="rp text-[11px] font-medium text-accent">{activeSlice.pct}%</span>
+                <span className="rp tabular-nums text-[11px] font-medium text-accent">{activeSlice.pct}%</span>
               )}
             </div>
           </div>
@@ -363,7 +363,7 @@ export function BudgetChartCard({
                       />
                       <span className={`truncate font-medium ${s.textCls || "text-fg"}`}>{s.label}</span>
                     </span>
-                    <span className="rp flex shrink-0 items-center gap-2">
+                    <span className="rp tabular-nums flex shrink-0 items-center gap-2">
                       <span className="font-semibold text-fg">{formatRp(s.amount)}</span>
                       <span className="w-9 text-right text-[11.5px] text-subtle">{s.pct}%</span>
                     </span>

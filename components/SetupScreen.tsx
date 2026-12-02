@@ -62,7 +62,7 @@ import { formatRp, parseRupiahInput, uid } from "@/lib/format";
 import { categoryLabel, roomTypeLabel, tr, useLang } from "@/lib/i18n";
 import { compressImage } from "@/lib/image";
 import { MEMBER_COLOR_OPTIONS, memberNameColorClass } from "@/lib/memberColors";
-import { deleteRoom, removeRoomMemberRpc, transferRoomAdminRpc } from "@/lib/roomSync";
+import { deleteRoom, fetchRoomByCode, removeRoomMemberRpc, transferRoomAdminRpc } from "@/lib/roomSync";
 import {
   INTERVAL_PRESETS,
   SHIFT_PRESETS,
@@ -142,6 +142,7 @@ export default function SetupScreen({
   createdBanner = false,
   onDone,
   onGoHome,
+  onAdminTransferred,
   onBeforeDeleteRoom,
   onDeleteRoomSuccess,
   onDeleteRoomCancel,
@@ -157,6 +158,7 @@ export default function SetupScreen({
   createdBanner?: boolean;
   onDone: () => void;
   onGoHome: () => void;
+  onAdminTransferred?: (targetMemberId: string) => void | Promise<void>;
   onBeforeDeleteRoom?: (roomCode: string) => void;
   onDeleteRoomSuccess?: (roomCode: string) => void;
   onDeleteRoomCancel?: () => void;
@@ -190,6 +192,7 @@ export default function SetupScreen({
   const [deleteConfirmText, setDeleteConfirmText] = useState("");
   const [deletingRoom, setDeletingRoom] = useState(false);
   const [deleteError, setDeleteError] = useState("");
+  const [transferringAdmin, setTransferringAdmin] = useState(false);
   const [analyticsOpen, setAnalyticsOpen] = useState(false);
   const fileRefs = useRef<Record<string, HTMLInputElement | null>>({});
 
@@ -403,18 +406,40 @@ export default function SetupScreen({
   }
 
   async function handleTransferAdmin(m: Member) {
-    if (!canEditRoom || m.id === state.adminMemberId) return;
+    if (!canEditRoom || transferringAdmin || m.id === state.adminMemberId) return;
     if (
       window.confirm(
         `Serahkan hak Admin ke ${m.name}? Kamu akan kehilangan akses untuk mengubah pengaturan kamar.`,
       )
     ) {
+      setErrors([]);
       if (!isDemo) {
-        const rpcRes = await transferRoomAdminRpc(state.roomCode, m.id);
-        if (!rpcRes.ok) {
-          setErrors([rpcRes.error ?? "Gagal memindahkan peran Admin."]);
-          return;
+        setTransferringAdmin(true);
+        try {
+          const rpcRes = await transferRoomAdminRpc(state.roomCode, m.id);
+          if (!rpcRes.ok) {
+            setErrors([rpcRes.error ?? "Gagal memindahkan peran Admin."]);
+            return;
+          }
+          // Apply updated room state locally without pushing back to Supabase
+          // (transfer_room_admin already updated rooms.state and bumped stateVersion).
+          const fresh = await fetchRoomByCode(state.roomCode);
+          if (fresh) {
+            setState(fresh, { pushRemote: false });
+          } else {
+            setState(
+              {
+                ...transferAdmin(state, m.id),
+                stateVersion: (state.stateVersion || 1) + 1,
+              },
+              { pushRemote: false },
+            );
+          }
+          await onAdminTransferred?.(m.id);
+        } finally {
+          setTransferringAdmin(false);
         }
+        return;
       }
       updateState((s) => transferAdmin(s, m.id));
     }
@@ -1104,6 +1129,7 @@ export default function SetupScreen({
                                 <button
                                   type="button"
                                   className="btn btn-ghost btn-sm"
+                                  disabled={transferringAdmin}
                                   onClick={() => void handleTransferAdmin(m)}
                                 >
                                   <ShieldCheck size={13} />
@@ -1955,7 +1981,7 @@ export default function SetupScreen({
                             </div>
                             <div className="mt-1.5 flex items-baseline justify-between gap-2">
                               <p
-                                className={`rp text-xl font-semibold ${
+                                className={`rp tabular-nums text-xl font-semibold ${
                                   isOverBudget ? "text-bad" : bSnap.status === "hampir" ? "text-warn" : "text-fg"
                                 }`}
                               >
@@ -1971,11 +1997,11 @@ export default function SetupScreen({
                                       `${formatRp(room.budget - bSnap.total)} left`,
                                     )}
                               </p>
-                              <span className="rp text-sm font-medium text-muted">
+                              <span className="rp tabular-nums text-sm font-medium text-muted">
                                 {bSnap.pct}% {tr(lang, "terpakai", "used")}
                               </span>
                             </div>
-                            <p className="rp mt-1 text-xs text-subtle">
+                            <p className="rp tabular-nums mt-1 text-xs text-subtle">
                               {tr(
                                 lang,
                                 `Terpakai ${formatRp(bSnap.total)} dari ${formatRp(room.budget)}`,
@@ -1994,7 +2020,7 @@ export default function SetupScreen({
                                 style={{ width: `${clampedPct}%` }}
                               />
                             </div>
-                            <p className={`rp mt-2 text-xs font-medium ${projTone}`}>
+                            <p className={`rp tabular-nums mt-2 text-xs font-medium ${projTone}`}>
                               {tr(
                                 lang,
                                 `Proyeksi akhir bulan: ${formatRp(projSpend)} (${projPct}% dari batas)`,
@@ -2012,10 +2038,10 @@ export default function SetupScreen({
                                 {tr(lang, "Tanpa batas", "No cap")}
                               </span>
                             </div>
-                            <p className="rp mt-1 text-lg font-semibold text-fg">
+                            <p className="rp tabular-nums mt-1 text-lg font-semibold text-fg">
                               {tr(lang, "Terpakai bulan ini:", "Spent this month:")} {formatRp(bSnap.total)}
                             </p>
-                            <p className="rp mt-1 text-xs text-muted">
+                            <p className="rp tabular-nums mt-1 text-xs text-muted">
                               {tr(
                                 lang,
                                 `Proyeksi akhir bulan: ${formatRp(projSpend)} (${consSnap.projection.daysElapsed}/${consSnap.projection.daysInMonth} hari)`,
@@ -2076,7 +2102,7 @@ export default function SetupScreen({
                                   {CAT_ICON[cat]}
                                   {categoryLabel(cat, lang)}
                                 </span>
-                                <span className="rp font-medium text-fg">{formatRp(catTotals[cat])}</span>
+                                <span className="rp tabular-nums font-medium text-fg">{formatRp(catTotals[cat])}</span>
                               </li>
                             ))}
                           </ul>
@@ -2103,7 +2129,7 @@ export default function SetupScreen({
                                 >
                                   <span className="h-2 w-2 rounded-full" style={{ backgroundColor: u.hex }} />
                                   <span>{u.label}:</span>
-                                  <strong className="rp">
+                                  <strong className="rp tabular-nums">
                                     {u.count}× ({formatRp(u.totalSpend)})
                                   </strong>
                                 </span>
@@ -2115,7 +2141,7 @@ export default function SetupScreen({
                                   size={13}
                                   className={`shrink-0 ${consSnap.nonEssential.status === "boros" ? "text-bad" : "text-ok"}`}
                                 />
-                                <span>
+                                <span className="rp tabular-nums">
                                   {tr(
                                     lang,
                                     `Penggunaan Non-Esensial: ${formatRp(consSnap.nonEssential.nonEssentialSpend)} (${consSnap.nonEssential.shareOfSpendPct}%)`,

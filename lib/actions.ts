@@ -777,7 +777,15 @@ export function removeMemberFromRoom(s: AppState, memberId: string): AppState {
 /** Transfer Admin Kamar role to another existing roommate. */
 export function transferAdmin(s: AppState, targetMemberId: string): AppState {
   if (!s.members.some((m) => m.id === targetMemberId)) return s;
-  return { ...s, adminMemberId: targetMemberId };
+  return {
+    ...s,
+    adminMemberId: targetMemberId,
+    members: s.members.map((m) => {
+      if (m.id === targetMemberId) return { ...m, role: "admin" };
+      if (m.role === "admin") return { ...m, role: "member" };
+      return m;
+    }),
+  };
 }
 
 /** Mark an individual roommate's share in a standalone opt-in Patungan bill as Paid (or Unpaid). */

@@ -667,6 +667,7 @@ declare
   v_uid uuid := auth.uid();
   v_target_uid uuid;
   v_room record;
+  v_new_state jsonb;
 begin
   if v_uid is null or not public.is_room_admin(p_room_code) then
     raise exception 'Hanya Admin Kamar yang dapat memindahkan peran Admin.';
@@ -680,6 +681,44 @@ begin
     raise exception 'Penghuni tujuan belum terhubung ke akun Sekamar.';
   end if;
 
+  -- Update rooms.state.adminMemberId FIRST while caller is still admin
+  -- so trg_guard_rooms_update allows updating adminMemberId.
+  select * into v_room from public.rooms where code = p_room_code for update;
+  if found then
+    v_new_state := jsonb_set(
+      jsonb_set(v_room.state, '{adminMemberId}', to_jsonb(p_target_member_id), true),
+      '{stateVersion}',
+      to_jsonb(coalesce((v_room.state->>'stateVersion')::integer, 1) + 1),
+      true
+    );
+
+    if jsonb_typeof(v_new_state->'members') = 'array' then
+      v_new_state := jsonb_set(
+        v_new_state,
+        '{members}',
+        coalesce(
+          (
+            select jsonb_agg(
+              case
+                when elem->>'id' = p_target_member_id then jsonb_set(elem, '{role}', '"admin"'::jsonb, true)
+                when elem->>'role' = 'admin' then jsonb_set(elem, '{role}', '"member"'::jsonb, true)
+                else elem
+              end
+            )
+            from jsonb_array_elements(v_new_state->'members') as elem
+          ),
+          v_new_state->'members'
+        ),
+        true
+      );
+    end if;
+
+    update public.rooms
+    set state = v_new_state,
+        updated_at = now()
+    where code = p_room_code;
+  end if;
+
   update public.room_members
   set role = 'member'
   where room_code = p_room_code and user_id = v_uid;
@@ -687,19 +726,6 @@ begin
   update public.room_members
   set role = 'admin'
   where room_code = p_room_code and user_id = v_target_uid;
-
-  select * into v_room from public.rooms where code = p_room_code for update;
-  if found then
-    update public.rooms
-    set state = jsonb_set(
-      jsonb_set(v_room.state, '{adminMemberId}', to_jsonb(p_target_member_id), true),
-      '{stateVersion}',
-      to_jsonb(coalesce((v_room.state->>'stateVersion')::integer, 1) + 1),
-      true
-    ),
-    updated_at = now()
-    where code = p_room_code;
-  end if;
 
   return true;
 end;

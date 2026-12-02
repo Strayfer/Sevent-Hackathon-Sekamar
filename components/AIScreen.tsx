@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   Accessibility,
   ArrowLeft,
@@ -46,7 +46,7 @@ import {
   type TextScale,
 } from "@/lib/a11y";
 import { doneChore, logEntry, pushMsg, resetChatMessages, setAway } from "@/lib/actions";
-import { buildBudgetInsight, buildResponsibilityReport, computeConsumptionAnalytics } from "@/lib/analytics";
+import { buildBudgetInsight, buildResponsibilityReport } from "@/lib/analytics";
 import {
   buildDuplicateConfirmReply,
   checkRollingDuplicatePurchase,
@@ -1422,8 +1422,8 @@ export default function AIScreen({
     state.chores.length > 0
       ? tr(
           lang,
-          `Giliran kamu · ${myTodayTaskCount} tugas hari ini`,
-          `Your turns · ${myTodayTaskCount} ${myTodayTaskCount === 1 ? "task" : "tasks"} today`,
+          `Giliranmu · ${myTodayTaskCount} tugas`,
+          `Your turns · ${myTodayTaskCount} ${myTodayTaskCount === 1 ? "task" : "tasks"}`,
         )
       : tr(lang, "Belum ada tugas", "None yet");
 
@@ -1441,10 +1441,10 @@ export default function AIScreen({
     todayScheduleCount > 0
       ? tr(
           lang,
-          `${todayScheduleCount} tugas hari ini`,
-          `${todayScheduleCount} ${todayScheduleCount === 1 ? "task" : "tasks"} today`,
+          `${todayScheduleCount} tugas`,
+          `${todayScheduleCount} ${todayScheduleCount === 1 ? "task" : "tasks"}`,
         )
-      : tr(lang, "Tidak ada jadwal hari ini", "No schedule today")
+      : tr(lang, "Kosong hari ini", "None today")
   }`;
   const patunganBills = activePatunganBills(state.expenses);
   const totalUnpaidShares = patunganBills.reduce((sum, b) => sum + unpaidShareCount(b), 0);
@@ -1474,11 +1474,6 @@ export default function AIScreen({
         ? "from-amber-400 to-orange-500"
         : "from-emerald-500 to-teal-500";
   const clampedPct = Math.max(0, Math.min(100, budget.pct));
-  const projectedSpend = useMemo(
-    () => computeConsumptionAnalytics(state, now, "this_month", lang).projection.projectedSpend,
-    [state, now, lang],
-  );
-  const projectedBudgetPct = budgetTarget > 0 ? Math.round((projectedSpend / budgetTarget) * 100) : null;
 
   const syncDotCls =
     syncStatus === "synced"
@@ -1538,12 +1533,12 @@ export default function AIScreen({
           <div className="min-w-0 flex-1">
             <div className="flex items-center justify-between gap-2">
               <p className="truncate text-[11.5px] font-medium text-muted">{tr(lang, "Konsumsi", "Consumption")}</p>
-              {budgetTarget > 0 && <span className="rp shrink-0 text-[11px] text-subtle">{budget.pct}%</span>}
+              {budgetTarget > 0 && <span className="rp tabular-nums shrink-0 text-[11px] text-subtle">{budget.pct}%</span>}
             </div>
             {budgetTarget > 0 ? (
               <>
-                <p className={`rp truncate text-[12.5px] font-semibold ${budgetTone}`}>
-                  {budgetLabel} · {tr(lang, `Proyeksi ${projectedBudgetPct ?? 0}%`, `Proj. ${projectedBudgetPct ?? 0}%`)}
+                <p className={`rp tabular-nums truncate text-[12.5px] font-semibold ${budgetTone}`}>
+                  {budgetLabel}
                 </p>
                 <div
                   className="mt-1.5 h-[3px] overflow-hidden rounded-full bg-surface2"
@@ -1561,11 +1556,11 @@ export default function AIScreen({
               </>
             ) : (
               <>
-                <p className="rp truncate text-[12.5px] font-semibold text-fg">
-                  {formatRp(budget.total)} · {budgetLabel}
+                <p className="rp tabular-nums truncate text-[12.5px] font-semibold text-fg">
+                  {formatRp(budget.total)}
                 </p>
-                <p className="rp mt-0.5 truncate text-[11px] text-muted">
-                  {tr(lang, `Proyeksi ${formatRp(projectedSpend)}`, `Proj. ${formatRp(projectedSpend)}`)}
+                <p className="mt-0.5 truncate text-[11px] text-muted">
+                  {budgetLabel}
                 </p>
               </>
             )}
@@ -1575,8 +1570,8 @@ export default function AIScreen({
 
       {/* Middle: Clean Status Kamar rows + Secondary + Catat Aktivitas below list */}
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-1">
-        <p className="mb-2 px-2 text-[11.5px] font-medium text-subtle">{tr(lang, "Status Kamar", "Room Status")}</p>
-        <div className="flex flex-col gap-1.5">
+        <p className="mb-2 px-2.5 text-[11.5px] font-medium text-subtle">{tr(lang, "Status Kamar", "Room Status")}</p>
+        <div className="flex flex-col gap-2">
           <button
             type="button"
             data-tutorial="nav-giliran"
@@ -1584,14 +1579,14 @@ export default function AIScreen({
               setMobileOpen(false);
               setModal("chores");
             }}
-            className="flex w-full items-center gap-2.5 rounded-xl px-2 py-2 text-left transition-colors hover:bg-surface2"
+            className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left transition-colors hover:bg-surface2"
           >
             <IconBadge size="sm" tone="sage">
               <ListChecks size={14} />
             </IconBadge>
             <div className="min-w-0 flex-1">
               <p className="text-[12px] font-medium text-muted">{tr(lang, "Giliran", "Turns")}</p>
-              <p className="text-[13px] font-medium leading-snug text-fg">{giliranSummary}</p>
+              <p className="truncate text-[13px] font-medium leading-snug text-fg">{giliranSummary}</p>
             </div>
           </button>
 
@@ -1602,7 +1597,7 @@ export default function AIScreen({
               setMobileOpen(false);
               setModal("sejarah");
             }}
-            className="flex w-full items-center gap-2.5 rounded-xl px-2 py-2 text-left transition-colors hover:bg-surface2"
+            className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left transition-colors hover:bg-surface2"
           >
             <IconBadge size="sm" tone="sage">
               <History size={14} />
@@ -1620,7 +1615,7 @@ export default function AIScreen({
               setMobileOpen(false);
               setModal("calendar");
             }}
-            className="flex w-full items-center gap-2.5 rounded-xl px-2 py-2 text-left transition-colors hover:bg-surface2"
+            className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left transition-colors hover:bg-surface2"
           >
             <IconBadge size="sm" tone="sage">
               <CalendarDays size={14} />
@@ -1639,7 +1634,7 @@ export default function AIScreen({
                 setMobileOpen(false);
                 setModal("patungan");
               }}
-              className="flex w-full items-center gap-2.5 rounded-xl px-2 py-2 text-left transition-colors hover:bg-surface2"
+              className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left transition-colors hover:bg-surface2"
             >
               <IconBadge size="sm" tone="sage">
                 <ReceiptText size={14} />
@@ -1667,7 +1662,7 @@ export default function AIScreen({
               setMobileOpen(false);
               setModal("manual");
             }}
-            className="flex w-full items-center gap-2.5 rounded-xl px-2 py-2 text-left transition-colors hover:bg-surface2 disabled:cursor-not-allowed disabled:opacity-50"
+            className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left transition-colors hover:bg-surface2 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <IconBadge size="sm" tone="sage">
               <Plus size={16} />
@@ -1675,7 +1670,7 @@ export default function AIScreen({
             <div className="min-w-0 flex-1">
               <p className="text-[12px] font-medium text-muted">{tr(lang, "Catat Aktivitas", "Log Activity")}</p>
               <p className="truncate text-[13px] font-medium text-fg">
-                {tr(lang, "Catat manual atau unggah bukti", "Log manually or upload proof")}
+                {tr(lang, "Manual atau unggah bukti", "Manual or upload proof")}
               </p>
             </div>
           </button>

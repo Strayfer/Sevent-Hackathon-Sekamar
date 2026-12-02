@@ -110,10 +110,10 @@ function SimpleDonut({
           <span className="max-w-full truncate text-[10.5px] font-medium text-subtle">
             {activeSlice ? activeSlice.label : centerLabel}
           </span>
-          <span className="rp mt-0.5 text-[13.5px] font-semibold leading-tight text-fg">
+          <span className="rp tabular-nums mt-0.5 text-[13.5px] font-semibold leading-tight text-fg">
             {activeSlice ? activeSlice.valueText : centerValue}
           </span>
-          {activeSlice && <span className="rp text-[11px] font-medium text-accent">{activeSlice.pct}%</span>}
+          {activeSlice && <span className="rp tabular-nums text-[11px] font-medium text-accent">{activeSlice.pct}%</span>}
         </div>
       </div>
 
@@ -141,7 +141,7 @@ function SimpleDonut({
                   <span className={`truncate font-medium ${s.textCls || "text-fg"}`}>{s.label}</span>
                   {s.sublabel && <span className="shrink-0 text-[11px] text-subtle">{s.sublabel}</span>}
                 </span>
-                <span className="rp flex shrink-0 items-center gap-2">
+                <span className="rp tabular-nums flex shrink-0 items-center gap-2">
                   <span className="font-semibold text-fg">{s.valueText}</span>
                   <span className="w-8 text-right text-[11.5px] text-subtle">{s.pct}%</span>
                 </span>
@@ -392,7 +392,7 @@ export default function BudgetAnalyticsModal({
                 return (
                   <p
                     data-tutorial="consumption-projection"
-                    className={`rp mt-2 border-t border-line pt-2 text-[12px] font-medium ${projColor}`}
+                    className={`rp tabular-nums mt-2 border-t border-line pt-2 text-[12px] font-medium ${projColor}`}
                   >
                     {tr(
                       lang,
@@ -471,10 +471,10 @@ export default function BudgetAnalyticsModal({
                   </div>
 
                   <div className="mt-2.5 flex flex-wrap items-baseline justify-between gap-2">
-                    <span className="rp text-base font-semibold text-fg">
+                    <span className="rp tabular-nums text-base font-semibold text-fg">
                       {formatRp(ne.nonEssentialSpend)}
                     </span>
-                    <span className="rp text-[11.5px] font-medium text-muted">
+                    <span className="rp tabular-nums text-[11.5px] font-medium text-muted">
                       {ne.shareOfSpendPct}% {tr(lang, "dari total pengeluaran", "of total spend")}
                       {ne.shareOfBudgetPct !== null
                         ? ` · ${ne.shareOfBudgetPct}% ${tr(lang, "dari anggaran", "of budget")}`
@@ -499,7 +499,7 @@ export default function BudgetAnalyticsModal({
                   </div>
 
                   <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-subtle">
-                    <span className="rp">
+                    <span className="rp tabular-nums">
                       {tr(lang, "Kebutuhan esensial:", "Essential needs:")}{" "}
                       <strong className="font-medium text-fg">{formatRp(ne.essentialSpend)}</strong>
                     </span>
@@ -543,7 +543,7 @@ export default function BudgetAnalyticsModal({
                         {u.count}×
                       </span>
                     </div>
-                    <p className="rp mt-1.5 text-[13.5px] font-semibold text-fg">{formatRp(u.totalSpend)}</p>
+                    <p className="rp tabular-nums mt-1.5 text-[13.5px] font-semibold text-fg">{formatRp(u.totalSpend)}</p>
                   </div>
                 ))}
               </div>
@@ -602,7 +602,7 @@ export default function BudgetAnalyticsModal({
                     className="space-y-1.5 rounded-xl border border-amber-500/35 bg-warn-soft/70 px-3.5 py-2.5 text-xs text-warn"
                   >
                     {consumption.duplicatePurchases.map((dup) => (
-                      <div key={dup.choreId ?? dup.choreName} className="flex items-center gap-2 font-medium">
+                      <div key={dup.choreId ?? dup.choreName} className="rp tabular-nums flex items-center gap-2 font-medium">
                         <AlertTriangle size={14} className="shrink-0" />
                         <span>
                           {tr(

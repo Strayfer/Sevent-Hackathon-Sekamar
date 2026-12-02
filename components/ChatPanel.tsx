@@ -392,7 +392,7 @@ export default function ChatPanel({
                                 <span
                                   className={
                                     item.detailTone === "accent"
-                                      ? "rp font-medium text-accent"
+                                      ? "rp tabular-nums font-medium text-accent"
                                       : item.detailTone === "warn"
                                         ? "font-medium text-amber-700 dark:text-amber-300"
                                         : "text-muted"
@@ -432,7 +432,7 @@ export default function ChatPanel({
                                     {c.name}
                                   </p>
                                   {hasCost && (
-                                    <span className="rp text-[12px] font-medium text-accent">
+                                    <span className="rp tabular-nums text-[12px] font-medium text-accent">
                                       {choreCostLabel(c, lang)}
                                     </span>
                                   )}
@@ -542,13 +542,13 @@ export default function ChatPanel({
                     </div>
 
                     <div className={`${roommatesExpanded ? "mt-2 block" : "hidden"} sm:mt-2 sm:block`}>
-                      <div className="flex flex-col gap-2.5">
+                      <div className="flex flex-col">
                         {sitrep.roommateTurns.map(({ member, tasks }) => {
                           const memberCls = memberNameColorClass(state.members, member.id, "text-fg");
                           return (
-                            <div key={member.id} className="flex flex-col gap-1">
+                            <div key={member.id} className="mt-4 first:mt-1.5">
                               <p className={`text-[12.5px] font-semibold ${memberCls}`}>{member.name}</p>
-                              <ul className="divide-y divide-[var(--line)] rounded-xl border border-line bg-surface2/45 px-2.5 sm:px-3">
+                              <ul className="mt-1.5 divide-y divide-[var(--line)] rounded-xl border border-line bg-surface2/45 px-2.5 sm:px-3">
                                 {tasks.map((t) => {
                                   const hasCost = (t.chore.cost ?? 0) > 0;
                                   const waMsg = formatTaskReminderWhatsApp({
@@ -582,7 +582,7 @@ export default function ChatPanel({
                                         {hasCost && (
                                           <>
                                             <span className="text-subtle">·</span>
-                                            <span className="rp font-semibold text-accent">
+                                            <span className="rp tabular-nums font-semibold text-accent">
                                               {choreCostLabel(t.chore, lang)}
                                             </span>
                                           </>
