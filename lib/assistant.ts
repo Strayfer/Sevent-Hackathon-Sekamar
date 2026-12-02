@@ -40,7 +40,10 @@ export function guessCategory(text: string): Category {
   const t = text.toLowerCase();
   if (/listrik|token|pln|electric/.test(t)) return "Listrik";
   if (/galon|air|pdam|aqua|water/.test(t)) return "Air";
-  if (/sabun|pel|sapu|pembersih|deterjen|sampah|tisu|kebersihan|karbol|clean|trash|soap/.test(t)) return "Kebersihan";
+  if (/amenitas|fasilitas|wifi|internet|indihome|biznet|tisu|tissue|bohlam|lampu|baterai|stopkontak|kabel|hanger|gantungan|ember|gayung|keset|sprei|bantal|dispenser|kipas|setrika|amenities/.test(t)) {
+    return "Amenitas";
+  }
+  if (/sabun|pel|sapu|pembersih|deterjen|detergen|sampah|kebersihan|karbol|clean|trash|soap/.test(t)) return "Kebersihan";
   if (/beras|minyak|telur|makan|kopi|teh|gula|mie|sayur|lauk|snack|gas|food|grocer/.test(t)) return "Pangan";
   return "Lainnya";
 }
@@ -234,17 +237,18 @@ export function respond(
     };
   }
 
-  // Responsible consumption / SDG-12 report intent
-  if (/laporan|tanggung jawab|sdg|konsumsi bertanggung|responsibility/.test(t)) {
+  // Responsible consumption / Utilitas & Non-Esensial report intent
+  if (/laporan|tanggung jawab|sdg|konsumsi bertanggung|non-esensial|utilitas|responsibility/.test(t)) {
     const rep = buildResponsibilityReport(s, now, lang);
+    const nonEssStatus = rep.nonEssential.status === "boros" ? "Boros" : "Hemat";
     return {
       state: pushMsg(
         s,
         "assistant",
         tr(
           lang,
-          `Berikut ringkasan **Konsumsi Bertanggung Jawab (${rep.monthLabel})**: total **${formatRp(rep.totalSpend)}** (${rep.purchaseCount} pembelian), pemilahan sampah **${rep.segregatedCount}/${rep.wasteTotalCount}** (**${rep.segregationPct}%**).`,
-          `Here is the **Responsible Consumption (${rep.monthLabel})** summary: total **${formatRp(rep.totalSpend)}** (${rep.purchaseCount} purchases), waste segregation **${rep.segregatedCount}/${rep.wasteTotalCount}** (**${rep.segregationPct}%**).`,
+          `Berikut ringkasan **Utilitas & Non-Esensial (${rep.monthLabel})**: total **${formatRp(rep.totalSpend)}** (${rep.purchaseCount} pembelian), penggunaan non-esensial **${formatRp(rep.nonEssential.nonEssentialSpend)}** (**${rep.nonEssential.shareOfSpendPct}%** · **${nonEssStatus}**).`,
+          `Here is the **Utilities & Non-Essential (${rep.monthLabel})** summary: total **${formatRp(rep.totalSpend)}** (${rep.purchaseCount} purchases), non-essential spend **${formatRp(rep.nonEssential.nonEssentialSpend)}** (**${rep.nonEssential.shareOfSpendPct}%** · **${nonEssStatus}**).`,
         ),
         { card: { type: "responsibility" } },
       ),
@@ -633,6 +637,19 @@ export function respond(
             `There is 1 active split bill right now: ${bullets[0].slice(2)}.`,
           );
     return { state: pushMsg(s, "assistant", reply, { card: { type: "patungan" } }), usedReceipt: false };
+  }
+
+  if (/grafik|chart|rincian pengeluaran|breakdown/.test(t) && !parseAmount(text)) {
+    const b = budgetSnapshot(s.expenses, s.room.budget, now);
+    const reply = tr(
+      lang,
+      `Berikut grafik pengeluaran bulan ini dengan total **${formatRp(b.total)}**.`,
+      `Here is this month's spending chart totaling **${formatRp(b.total)}**.`,
+    );
+    return {
+      state: pushMsg(s, "assistant", reply, { card: { type: "budget_chart" } }),
+      usedReceipt: false,
+    };
   }
 
   if (/konsumsi|anggaran|budget/.test(t) && !parseAmount(text)) {

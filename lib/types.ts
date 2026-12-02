@@ -1,6 +1,6 @@
 export type Screen = "masuk" | "setup" | "ai";
 export type RoomType = "Asrama" | "Kost" | "Kontrakan" | "Apartemen";
-export type Category = "Listrik" | "Air" | "Pangan" | "Kebersihan" | "Lainnya";
+export type Category = "Listrik" | "Air" | "Pangan" | "Kebersihan" | "Amenitas" | "Lainnya";
 export type ChoreMode = "shift" | "interval" | "event";
 export type SyncStatus = "connecting" | "synced" | "offline";
 export type MemberColor = "emerald" | "sky" | "violet" | "amber" | "rose" | "cyan" | "orange";

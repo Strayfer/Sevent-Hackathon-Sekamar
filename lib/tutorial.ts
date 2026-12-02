@@ -4,7 +4,6 @@ export type TutorialDirection = "next" | "prev";
 export type TutorialEntryAction =
   | "open-consumption-budget"
   | "open-consumption-resources"
-  | "open-waste-task"
   | "open-responsibility-report"
   | "close-modals";
 
@@ -157,15 +156,6 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     textEn: "Paid tasks require proof. Attach a receipt via this button or the paperclip icon in the chat bar.",
   },
   {
-    id: "waste-segregated",
-    target: "waste-segregated",
-    entryAction: "open-waste-task",
-    screen: "ai",
-    mobileDrawer: false,
-    textId: "Centang sampah terpilah saat menyelesaikan tugas buang sampah.",
-    textEn: "Tick segregated waste when completing trash duty.",
-  },
-  {
     id: "sitrep-roommates",
     target: "sitrep-roommates",
     entryAction: "close-modals",
@@ -207,8 +197,8 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     entryAction: "close-modals",
     screen: "ai",
     mobileDrawer: true,
-    textId: "Menu Konsumsi berisi tiga tab: Anggaran, Pembelian & Limbah, dan Beban Kerja penghuni.",
-    textEn: "Consumption has three tabs: Budget, Purchases & Waste, and roommate Workload.",
+    textId: "Menu Konsumsi berisi tiga tab: Anggaran, Utilitas & Non-Esensial, dan Beban Kerja penghuni.",
+    textEn: "Consumption has three tabs: Budget, Utilities & Non-Essential, and roommate Workload.",
   },
   {
     id: "consumption-projection",
@@ -225,8 +215,8 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     entryAction: "open-consumption-resources",
     screen: "ai",
     mobileDrawer: false,
-    textId: "Jumlah kejadian konsumsi sumber daya per kategori dan per penghuni.",
-    textEn: "Resource-consumption event counts per category and per member.",
+    textId: "Pantau Meter Penggunaan Non-Esensial serta pemakaian Amenitas, Air, dan Listrik bulan ini.",
+    textEn: "Track the Non-Essential Spending Meter and Amenities, Water, and Electricity usage this month.",
   },
   {
     id: "consumption-duplicates",

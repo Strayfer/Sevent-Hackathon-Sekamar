@@ -23,7 +23,6 @@ import SwapTurnDropdown from "./SwapTurnDropdown";
 import {
   cancelEntry,
   doneChore,
-  isWasteChoreName,
   logEntry,
   setPatunganSharePaid,
 } from "@/lib/actions";
@@ -995,7 +994,6 @@ export function ChoresModal({
   const [copiedWa, setCopiedWa] = useState(false);
   const [copiedTaskId, setCopiedTaskId] = useState<string | null>(null);
   const [confirmingChore, setConfirmingChore] = useState<Chore | null>(null);
-  const [segregatedById, setSegregatedById] = useState<Record<string, boolean>>({});
   const nowDate = new Date(now);
   const todayStr = getLocalDateStr(nowDate);
   const isAdmin =
@@ -1194,22 +1192,6 @@ export function ChoresModal({
 
                     {canAct && (
                       <>
-                        {c.mode !== "shift" && !hasCost && isWasteChoreName(c.name) && (
-                          <label
-                            data-tutorial="waste-segregated"
-                            className="inline-flex cursor-pointer items-center gap-1.5 text-[11.5px] text-muted select-none"
-                          >
-                            <input
-                              type="checkbox"
-                              checked={Boolean(segregatedById[c.id])}
-                              onChange={(e) =>
-                                setSegregatedById((prev) => ({ ...prev, [c.id]: e.target.checked }))
-                              }
-                              className="h-3.5 w-3.5 rounded accent-[var(--accent)]"
-                            />
-                            <span>{tr(lang, "Sampah terpilah (organik/anorganik)", "Waste segregated")}</span>
-                          </label>
-                        )}
                         {c.mode !== "shift" && (
                           <button
                             type="button"
@@ -1218,8 +1200,6 @@ export function ChoresModal({
                               if (hasCost) {
                                 setConfirmingChore(c);
                               } else {
-                                const seg = Boolean(segregatedById[c.id]);
-                                setSegregatedById((prev) => ({ ...prev, [c.id]: false }));
                                 updateState((s) =>
                                   doneChore(
                                     s,
@@ -1233,7 +1213,6 @@ export function ChoresModal({
                                     undefined,
                                     undefined,
                                     lang,
-                                    seg,
                                   ),
                                 );
                               }

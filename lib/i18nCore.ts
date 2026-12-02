@@ -65,6 +65,7 @@ const CATEGORY_EN: Record<string, string> = {
   Listrik: "Electricity",
   Pangan: "Food",
   Kebersihan: "Cleaning",
+  Amenitas: "Amenities",
   Lainnya: "Other",
 };
 

@@ -23,6 +23,7 @@ import {
   Lock,
   Moon,
   OctagonAlert,
+  Package,
   PieChart,
   Plus,
   RefreshCw,
@@ -55,7 +56,7 @@ import {
 import { removeMemberFromRoom, setAway, transferAdmin } from "@/lib/actions";
 import { computeConsumptionAnalytics } from "@/lib/analytics";
 import { getCurrentAccessToken } from "@/lib/auth";
-import { CATEGORIES, budgetSnapshot, categoryTotals } from "@/lib/budget";
+import { CATEGORIES, DEFAULT_DEMO_MONTHLY_BUDGET, budgetSnapshot, categoryTotals } from "@/lib/budget";
 import { getEffectiveNow, getOffsetDays, getServerOffsetDays, subscribeClock } from "@/lib/clock";
 import { formatRp, parseRupiahInput, uid } from "@/lib/format";
 import { categoryLabel, roomTypeLabel, tr, useLang } from "@/lib/i18n";
@@ -84,13 +85,13 @@ import {
   startTutorial,
   subscribeTutorial,
 } from "@/lib/tutorial";
-import type { GenerateSetupResponse } from "@/app/api/generate-setup/route";
+import { type GenerateSetupResponse, parseSetupPromptLocally } from "@/lib/setupParser";
 import type { AppState, Category, Chore, ChoreMode, Member, Qris, RoomType } from "@/lib/types";
 
 type SettingsTab = "umum" | "penghuni" | "tugas" | "budget" | "aksesibilitas";
 
 const AI_SETUP_EXAMPLES = [
-  "Buang sampah piket 7 hari, sapu & pel tiap 3 hari, beli galon 20rb & token listrik 100rb, budget 100rb, wajib bukti struk",
+  "Buang sampah piket 7 hari, sapu & pel tiap 3 hari, beli galon 20rb & token listrik 100rb, budget 500rb, wajib bukti struk",
   "Bersihkan kamar mandi tiap 5 hari, piket dapur 7 hari, beli galon 20rb dan gas 22rb, tanpa batas budget",
   "Buang sampah piket 3 hari, sapu ruang tengah tiap 2 hari, isi ulang galon 20rb, bukti transaksi opsional",
 ];
@@ -116,6 +117,7 @@ const CAT_ICON: Record<Category, React.ReactNode> = {
   Listrik: <Zap size={15} />,
   Pangan: <ShoppingBasket size={15} />,
   Kebersihan: <SprayCan size={15} />,
+  Amenitas: <Package size={15} />,
   Lainnya: <Tag size={15} />,
 };
 
@@ -134,6 +136,7 @@ export default function SetupScreen({
   userId = null,
   memberRole,
   isReadOnlyDemo = false,
+  isDemoMode = false,
   isOnboarding,
   initialTab = "umum",
   createdBanner = false,
@@ -148,6 +151,7 @@ export default function SetupScreen({
   userId?: string | null;
   memberRole?: "admin" | "member";
   isReadOnlyDemo?: boolean;
+  isDemoMode?: boolean;
   isOnboarding: boolean;
   initialTab?: SettingsTab;
   createdBanner?: boolean;
@@ -159,6 +163,7 @@ export default function SetupScreen({
 }) {
   const lang = useLang();
   const { room, members, chores } = state;
+  const isDemo = isDemoMode || state.isDemo;
   // Trusted role comes from public.room_members (never editable client state)
   const isAdmin =
     !isReadOnlyDemo && (memberRole ? memberRole === "admin" : !!activeMemberId && activeMemberId === state.adminMemberId);
@@ -234,6 +239,42 @@ export default function SetupScreen({
     setAiBusy(true);
 
     try {
+      if (isDemo) {
+        await new Promise((resolve) => window.setTimeout(resolve, 400));
+        const localData = parseSetupPromptLocally(
+          nextMessages,
+          members,
+          lang,
+          getEffectiveNow(isAdmin),
+          DEFAULT_DEMO_MONTHLY_BUDGET,
+        );
+        if (localData && localData.status === "ready" && localData.tasks?.length) {
+          setAiPreview(localData);
+          setAiMessages([
+            ...nextMessages,
+            {
+              role: "assistant",
+              content:
+                localData.summary ||
+                tr(
+                  lang,
+                  `Siap — ${localData.tasks.length} tugas sudah disusun dengan pembagian giliran awal yang merata (Mode Demo offline).`,
+                  `Ready — ${localData.tasks.length} tasks built with equal starting turns (offline Demo Mode).`,
+                ),
+            },
+          ]);
+        } else {
+          const question = tr(
+            lang,
+            "Tugas apa saja yang ingin diatur? Misalnya: Buang sampah piket 7 hari, sapu & pel tiap 3 hari, beli galon 20rb & token listrik 100rb.",
+            "Which tasks would you like to schedule? e.g., Trash shift 7 days, sweep & mop every 3 days, buy water 20k & electricity token 100k.",
+          );
+          setAiPreview(null);
+          setAiMessages([...nextMessages, { role: "assistant", content: question }]);
+        }
+        return;
+      }
+
       const accessToken = await getCurrentAccessToken();
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
@@ -351,10 +392,12 @@ export default function SetupScreen({
       return;
     }
     setErrors([]);
-    const rpcRes = await removeRoomMemberRpc(state.roomCode, m.id);
-    if (!rpcRes.ok) {
-      setErrors([rpcRes.error ?? "Gagal menghapus anggota kamar."]);
-      return;
+    if (!isDemo) {
+      const rpcRes = await removeRoomMemberRpc(state.roomCode, m.id);
+      if (!rpcRes.ok) {
+        setErrors([rpcRes.error ?? "Gagal menghapus anggota kamar."]);
+        return;
+      }
     }
     updateState((s) => removeMemberFromRoom(s, m.id));
   }
@@ -366,10 +409,12 @@ export default function SetupScreen({
         `Serahkan hak Admin ke ${m.name}? Kamu akan kehilangan akses untuk mengubah pengaturan kamar.`,
       )
     ) {
-      const rpcRes = await transferRoomAdminRpc(state.roomCode, m.id);
-      if (!rpcRes.ok) {
-        setErrors([rpcRes.error ?? "Gagal memindahkan peran Admin."]);
-        return;
+      if (!isDemo) {
+        const rpcRes = await transferRoomAdminRpc(state.roomCode, m.id);
+        if (!rpcRes.ok) {
+          setErrors([rpcRes.error ?? "Gagal memindahkan peran Admin."]);
+          return;
+        }
       }
       updateState((s) => transferAdmin(s, m.id));
     }
@@ -383,6 +428,15 @@ export default function SetupScreen({
       const { dataUrl, hash } = await compressImage(file, 360, 0.72);
       const preview: Qris = { image: dataUrl, accountName: m.name, hash, verified: false };
       updateState((s) => patchMember(s, m.id, { qris: preview }));
+      if (isDemo) {
+        await new Promise((resolve) => window.setTimeout(resolve, 400));
+        updateState((s) =>
+          patchMember(s, m.id, {
+            qris: { ...preview, verified: true, accountName: m.name },
+          }),
+        );
+        return;
+      }
       try {
         const accessToken = await getCurrentAccessToken();
         const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -948,7 +1002,7 @@ export default function SetupScreen({
                   </div>
                 </div>
 
-                {isAdmin && !isReadOnlyDemo && !isOnboarding && (
+                {isAdmin && !isReadOnlyDemo && !isDemo && !isOnboarding && (
                   <div className="mt-4 rounded-2xl border border-bad/40 bg-bad-soft p-5">
                     <div className="flex flex-wrap items-start justify-between gap-4">
                       <div className="min-w-0 flex-1">
@@ -1184,6 +1238,7 @@ export default function SetupScreen({
                       roomCode={state.roomCode}
                       roomName={room.name}
                       members={members}
+                      disabledInDemo={isDemo}
                     />
                   </div>
                 ) : (
@@ -2027,47 +2082,55 @@ export default function SetupScreen({
                           </ul>
                         </div>
 
-                        {/* Compact Purchases & Waste Events + Segregation Summary */}
+                        {/* Compact Utilities & Non-Essential Summary */}
                         <div data-tutorial="setup-konsumsi-resources" className="py-5">
                           <p className="mb-1 text-sm font-medium text-fg">
-                            {tr(lang, "Pembelian & Limbah", "Purchases & Waste")}
+                            {tr(lang, "Utilitas & Non-Esensial", "Utilities & Non-Essential")}
                           </p>
                           <p className="mb-2 text-xs text-subtle">
                             {tr(
                               lang,
-                              "Menghitung jumlah pembelian/isi ulang (galon, token, LPG, dll), bukan liter/kWh.",
-                              "Counts purchase/refill events (water gallons, tokens, LPG, etc.), not litres/kWh.",
+                              "Ringkasan pemakaian Amenitas, Air, dan Listrik serta porsi penggunaan non-esensial bulan ini.",
+                              "Summary of Amenities, Water, and Electricity usage plus non-essential spending share this month.",
                             )}
                           </p>
                           <div className="rounded-xl border border-line bg-surface p-3.5 text-xs">
-                            {consSnap.resourceEvents.length > 0 ? (
-                              <div className="flex flex-wrap gap-1.5">
-                                {consSnap.resourceEvents.map((ev) => (
-                                  <span
-                                    key={ev.id}
-                                    className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface2 px-2.5 py-1 text-[11.5px] text-fg"
-                                  >
-                                    <span className="h-2 w-2 rounded-full" style={{ backgroundColor: ev.hex }} />
-                                    <span>{lang === "en" ? ev.label : ev.idLabel}:</span>
-                                    <strong className="rp">
-                                      {ev.count}× {tr(lang, "kejadian", ev.count === 1 ? "event" : "events")}
-                                    </strong>
-                                  </span>
-                                ))}
-                              </div>
-                            ) : (
-                              <p className="text-muted">
-                                {tr(lang, "Belum ada kejadian konsumsi tercatat bulan ini.", "No resource events logged this month.")}
-                              </p>
-                            )}
-                            <p className="mt-2.5 flex items-center gap-1.5 border-t border-line pt-2 font-medium text-fg">
-                              <Leaf size={13} className="shrink-0 text-ok" />
-                              <span>
-                                {tr(
-                                  lang,
-                                  `${consSnap.segregatedCount} pembuangan terpilah (${consSnap.segregationPct}%)`,
-                                  `${consSnap.segregatedCount} segregated waste disposals (${consSnap.segregationPct}%)`,
-                                )}
+                            <div className="flex flex-wrap gap-1.5">
+                              {consSnap.utilityAmenityUsage.map((u) => (
+                                <span
+                                  key={u.category}
+                                  className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface2 px-2.5 py-1 text-[11.5px] text-fg"
+                                >
+                                  <span className="h-2 w-2 rounded-full" style={{ backgroundColor: u.hex }} />
+                                  <span>{u.label}:</span>
+                                  <strong className="rp">
+                                    {u.count}× ({formatRp(u.totalSpend)})
+                                  </strong>
+                                </span>
+                              ))}
+                            </div>
+                            <p className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2 font-medium text-fg">
+                              <span className="flex items-center gap-1.5">
+                                <Leaf
+                                  size={13}
+                                  className={`shrink-0 ${consSnap.nonEssential.status === "boros" ? "text-bad" : "text-ok"}`}
+                                />
+                                <span>
+                                  {tr(
+                                    lang,
+                                    `Penggunaan Non-Esensial: ${formatRp(consSnap.nonEssential.nonEssentialSpend)} (${consSnap.nonEssential.shareOfSpendPct}%)`,
+                                    `Non-Essential Spend: ${formatRp(consSnap.nonEssential.nonEssentialSpend)} (${consSnap.nonEssential.shareOfSpendPct}%)`,
+                                  )}
+                                </span>
+                              </span>
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${
+                                  consSnap.nonEssential.status === "boros"
+                                    ? "bg-bad-soft text-bad"
+                                    : "bg-ok-soft text-ok"
+                                }`}
+                              >
+                                {consSnap.nonEssential.status === "boros" ? "Boros" : "Hemat"}
                               </span>
                             </p>
                           </div>
@@ -2210,7 +2273,7 @@ export default function SetupScreen({
         </Modal>
       )}
 
-      {deleteModalOpen && isAdmin && !isReadOnlyDemo && (
+      {deleteModalOpen && isAdmin && !isReadOnlyDemo && !isDemo && (
         <Modal
           title={tr(lang, "Hapus Kamar Secara Permanen", "Permanently Delete Room")}
           onClose={() => {

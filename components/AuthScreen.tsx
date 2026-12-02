@@ -11,6 +11,7 @@ import {
   Loader2,
   MailCheck,
   Moon,
+  PlayCircle,
   Sun,
 } from "lucide-react";
 import { Logo } from "./ui";
@@ -62,6 +63,24 @@ export default function AuthScreen({
 
   const strength = validatePasswordStrength(mode === "reset_password" ? newPassword : password);
 
+  function formatAuthError(raw: string | undefined, rateLimited: boolean | undefined, fallback: string): string {
+    const msg = raw?.trim() || fallback;
+    const lower = msg.toLowerCase();
+    const isRateLimited =
+      Boolean(rateLimited) ||
+      lower.includes("rate limit") ||
+      lower.includes("email rate limit exceeded") ||
+      lower.includes("too many requests") ||
+      lower.includes("429");
+    if (!isRateLimited) return msg;
+    const suffix = tr(
+      lang,
+      "(batas limit dari server Supabase — silakan gunakan tombol Lihat Demo untuk Juri di bawah)",
+      "(rate limit from Supabase's server — please use the Judge Demo button below)",
+    );
+    return `${msg} ${suffix}`;
+  }
+
   async function handleSignIn(e: React.FormEvent) {
     e.preventDefault();
     setErr("");
@@ -77,7 +96,7 @@ export default function AuthScreen({
     setBusy(true);
     try {
       const res = await signInWithEmail(email, password);
-      if (!res.ok) setErr(res.error ?? tr(lang, "Gagal masuk.", "Sign-in failed."));
+      if (!res.ok) setErr(formatAuthError(res.error, res.rateLimited, tr(lang, "Gagal masuk.", "Sign-in failed.")));
     } finally {
       setBusy(false);
     }
@@ -114,7 +133,7 @@ export default function AuthScreen({
     try {
       const res = await signUpWithEmail(displayName, email, password);
       if (!res.ok) {
-        setErr(res.error ?? tr(lang, "Pendaftaran gagal.", "Sign-up failed."));
+        setErr(formatAuthError(res.error, res.rateLimited, tr(lang, "Pendaftaran gagal.", "Sign-up failed.")));
         return;
       }
       if (res.needsConfirmation) {
@@ -138,7 +157,13 @@ export default function AuthScreen({
     try {
       const res = await sendPasswordResetEmail(email);
       if (!res.ok) {
-        setErr(res.error ?? tr(lang, "Gagal mengirim tautan reset.", "Could not send reset link."));
+        setErr(
+          formatAuthError(
+            res.error,
+            res.rateLimited,
+            tr(lang, "Gagal mengirim tautan reset.", "Could not send reset link."),
+          ),
+        );
         return;
       }
       setInfo(
@@ -616,16 +641,35 @@ export default function AuthScreen({
               </form>
             )}
 
-            {/* Low-emphasis isolated read-only demo preview link (ZERO credentials exposed) */}
-            <div className="mt-5 flex items-center justify-between gap-2 border-t border-line pt-3 text-[11px] text-subtle">
-              <span>{tr(lang, "Ingin melihat tampilan dulu?", "Want to preview first?")}</span>
+            {/* Prominent Judge Interactive Demo CTA right below primary submit */}
+            <div className="mt-4 flex flex-col items-center gap-2.5">
+              <div className="flex w-full items-center gap-3">
+                <span className="h-px flex-1 bg-line" aria-hidden="true" />
+                <span className="text-[11px] font-medium uppercase tracking-wider text-subtle">
+                  {tr(lang, "atau", "or")}
+                </span>
+                <span className="h-px flex-1 bg-line" aria-hidden="true" />
+              </div>
+
               <button
                 type="button"
                 disabled={busy}
                 onClick={onOpenReadOnlyDemo}
-                className="rounded-full px-2 py-0.5 text-[11px] font-medium text-muted underline decoration-line-strong underline-offset-2 transition-colors hover:bg-surface2 hover:text-fg"
+                className="flex w-full cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border-2 border-[var(--accent)]/60 bg-accent-soft px-4 py-3 text-center transition-all hover:border-[var(--accent)] hover:bg-[color-mix(in_srgb,var(--accent)_22%,transparent)] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {tr(lang, "Lihat Demo (Hanya Lihat)", "Preview Demo (Read-Only)")}
+                <span className="inline-flex items-center justify-center gap-2 text-[13.5px] font-semibold text-fg">
+                  <PlayCircle size={17} className="shrink-0 text-accent" />
+                  <span>
+                    {tr(lang, "Lihat Demo (Untuk Juri — Tanpa Login)", "View Demo (For Judges — No Login Required)")}
+                  </span>
+                </span>
+                <span className="text-[11.5px] leading-snug text-muted">
+                  {tr(
+                    lang,
+                    "Coba semua fitur secara interaktif tanpa akun & bebas limit server",
+                    "Try all features interactively without an account or rate limits",
+                  )}
+                </span>
               </button>
             </div>
           </>

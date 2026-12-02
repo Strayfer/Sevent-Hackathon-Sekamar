@@ -95,6 +95,8 @@ export default function ChatPanel({
   memberRole = "member",
   now,
   thinking,
+  dateTransitioning = false,
+  sitrepKey,
   readOnly = false,
   onSend,
   onOpenCalendar,
@@ -105,6 +107,8 @@ export default function ChatPanel({
   memberRole?: "admin" | "member";
   now: number;
   thinking: boolean;
+  dateTransitioning?: boolean;
+  sitrepKey?: string;
   readOnly?: boolean;
   onSend: (
     text: string,
@@ -147,10 +151,15 @@ export default function ChatPanel({
 
   useEffect(() => {
     const el = scrollRef.current;
-    if (el && (state.chatMessages.length > 0 || thinking)) {
+    if (!el) return;
+    if (dateTransitioning) {
+      el.scrollTo({ top: 0, behavior: "auto" });
+      return;
+    }
+    if (state.chatMessages.length > 0 || thinking) {
       el.scrollTo({ top: el.scrollHeight, behavior: a11y.reduceMotion ? "auto" : "smooth" });
     }
-  }, [state.chatMessages.length, thinking, a11y.reduceMotion]);
+  }, [state.chatMessages.length, thinking, dateTransitioning, sitrepKey, a11y.reduceMotion]);
 
   // Auto-speak newly arriving assistant messages when autoSpeak is enabled
   useEffect(() => {
@@ -272,7 +281,15 @@ export default function ChatPanel({
       setAttaching(false);
 
       setVerifyingReceipt(true);
-      const ocr = await verifyReceiptWithApi(compressed);
+      const demoPaidTask = state.isDemo
+        ? state.chores.find((c) => c.mode !== "shift" && (c.cost ?? 0) > 0)
+        : undefined;
+      const ocr = await verifyReceiptWithApi(
+        compressed,
+        demoPaidTask?.name,
+        demoPaidTask?.cost,
+        state.isDemo,
+      );
       setOcrResult(ocr);
     } catch {
       window.alert(tr(lang, "Foto tidak bisa dibaca. Coba pilih gambar lain.", "Could not read photo. Try another image."));
@@ -311,8 +328,34 @@ export default function ChatPanel({
         className="fade-y min-h-0 flex-1 overflow-y-auto overflow-x-hidden bg-transparent px-3 py-4 sm:px-6 sm:py-6"
       >
         <div className="mx-auto flex w-full max-w-[680px] flex-col gap-4 pb-4 sm:gap-5">
-          {/* Single Combined Sitrep Card (ephemeral per viewer & demo date; never persisted to Supabase) */}
-          <article className="animate-rise flex items-start gap-2.5 sm:gap-3">
+          {dateTransitioning ? (
+            <div
+              key={`typing-${sitrepKey ?? todayStr}`}
+              role="status"
+              aria-live="polite"
+              className="animate-rise flex items-center gap-2.5 sm:gap-3"
+            >
+              <div className="shrink-0" aria-hidden="true">
+                <Logo size={32} />
+              </div>
+              <div className="card inline-flex items-center gap-2.5 rounded-2xl px-4 py-3 text-[13px] text-muted">
+                <span className="inline-flex items-center gap-1" aria-hidden="true">
+                  <span className="typing-dot" />
+                  <span className="typing-dot" />
+                  <span className="typing-dot" />
+                </span>
+                <span>
+                  {tr(lang, "Memperbarui jadwal hari baru...", "Updating schedule for new day...")}
+                </span>
+              </div>
+            </div>
+          ) : (
+            <>
+              {/* Single Combined Sitrep Card (ephemeral per viewer & demo date; never persisted to Supabase) */}
+              <article
+                key={sitrepKey ?? todayStr}
+                className="animate-sitrep-enter flex items-start gap-2.5 sm:gap-3"
+              >
             <div className="mt-1 shrink-0" aria-hidden="true">
               <Logo size={32} />
             </div>
@@ -779,6 +822,8 @@ export default function ChatPanel({
                 <span>{tr(lang, "Sekamar sedang mengetik...", "Sekamar is typing...")}</span>
               </div>
             </div>
+          )}
+            </>
           )}
         </div>
       </div>

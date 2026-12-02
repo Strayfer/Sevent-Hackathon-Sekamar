@@ -249,8 +249,8 @@ export default function BudgetAnalyticsModal({
       title={tr(lang, "Konsumsi", "Consumption")}
       subtitle={`${state.room.name || tr(lang, "Kamar", "Room")} · ${tr(
         lang,
-        "Anggaran, pembelian & limbah, dan distribusi tugas",
-        "Budget, purchases & waste, and workload distribution",
+        "Anggaran, utilitas & non-esensial, dan distribusi tugas",
+        "Budget, utilities & non-essential, and workload distribution",
       )}`}
       maxWidth="lg"
       onClose={onClose}
@@ -308,7 +308,7 @@ export default function BudgetAnalyticsModal({
               }`}
             >
               <ShoppingBag size={13} className={tab === "consumption" ? "text-accent" : ""} />
-              {tr(lang, "Pembelian & Limbah", "Purchases & Waste")}
+              {tr(lang, "Utilitas & Non-Esensial", "Utilities & Non-Essential")}
             </button>
             <button
               type="button"
@@ -413,20 +413,20 @@ export default function BudgetAnalyticsModal({
           </div>
         )}
 
-        {/* ==================== TAB B: PEMBELIAN & LIMBAH (Purchases & Waste + SDG-12 Responsibility) ==================== */}
+        {/* ==================== TAB B: UTILITAS & NON-ESENSIAL ==================== */}
         {tab === "consumption" && (
           <div
             role="tabpanel"
             data-tutorial="tab-panel-resources"
-            aria-label={tr(lang, "Tab Pembelian & Limbah", "Purchases & Waste Tab")}
+            aria-label={tr(lang, "Tab Utilitas & Non-Esensial", "Utilities & Non-Essential Tab")}
             className="animate-rise flex flex-col gap-3.5"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-[11.5px] text-muted">
                 {tr(
                   lang,
-                  "Menghitung jumlah pembelian/isi ulang (galon, token, LPG, dll), bukan liter/kWh.",
-                  "Counts purchase/refill events (water gallons, tokens, LPG, etc.), not litres/kWh.",
+                  "Memantau pengeluaran non-esensial serta pemakaian Amenitas, Air, dan Listrik kamar.",
+                  "Tracks non-essential spending alongside room Amenities, Water, and Electricity usage.",
                 )}
               </p>
               <button
@@ -437,32 +437,144 @@ export default function BudgetAnalyticsModal({
                 className="btn btn-secondary btn-sm h-8 shrink-0 rounded-full px-3 text-xs disabled:opacity-60"
               >
                 <Leaf size={13} className="text-ok" />
-                {tr(lang, "Laporan Konsumsi Bertanggung Jawab", "Responsible Consumption Report")}
+                {tr(lang, "Ringkasan Utilitas & Non-Esensial", "Utilities & Non-Essential Summary")}
               </button>
+            </div>
+
+            {/* 1) Meter Penggunaan Non-Esensial */}
+            {(() => {
+              const ne = consumption.nonEssential;
+              const isBoros = ne.status === "boros";
+              const barPct = Math.max(0, Math.min(100, ne.shareOfSpendPct));
+              return (
+                <div className="rounded-2xl border border-line bg-surface p-3.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="font-semibold text-fg">
+                        {tr(lang, "Meter Penggunaan Non-Esensial", "Non-Essential Spending Meter")}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-subtle">
+                        {tr(
+                          lang,
+                          "Pengeluaran tambahan (Lainnya) dibanding kebutuhan esensial kamar (Air, Listrik, Pangan, Kebersihan, Amenitas).",
+                          "Extra spending (Other) vs. essential room needs (Water, Electricity, Food, Cleaning, Amenities).",
+                        )}
+                      </p>
+                    </div>
+                    <span
+                      className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                        isBoros ? "bg-bad-soft text-bad" : "bg-ok-soft text-ok"
+                      }`}
+                    >
+                      {isBoros ? "Boros" : "Hemat"}
+                    </span>
+                  </div>
+
+                  <div className="mt-2.5 flex flex-wrap items-baseline justify-between gap-2">
+                    <span className="rp text-base font-semibold text-fg">
+                      {formatRp(ne.nonEssentialSpend)}
+                    </span>
+                    <span className="rp text-[11.5px] font-medium text-muted">
+                      {ne.shareOfSpendPct}% {tr(lang, "dari total pengeluaran", "of total spend")}
+                      {ne.shareOfBudgetPct !== null
+                        ? ` · ${ne.shareOfBudgetPct}% ${tr(lang, "dari anggaran", "of budget")}`
+                        : ""}
+                    </span>
+                  </div>
+
+                  <div
+                    className="mt-2 h-2 overflow-hidden rounded-full bg-surface2"
+                    role="progressbar"
+                    aria-label={tr(lang, "Persentase penggunaan non-esensial", "Non-essential spending percentage")}
+                    aria-valuenow={barPct}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                  >
+                    <div
+                      className={`h-full rounded-full bg-gradient-to-r ${
+                        isBoros ? "from-rose-500 to-red-600" : "from-emerald-500 to-teal-500"
+                      }`}
+                      style={{ width: `${barPct}%` }}
+                    />
+                  </div>
+
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-subtle">
+                    <span className="rp">
+                      {tr(lang, "Kebutuhan esensial:", "Essential needs:")}{" "}
+                      <strong className="font-medium text-fg">{formatRp(ne.essentialSpend)}</strong>
+                    </span>
+                    <span>
+                      {isBoros
+                        ? tr(lang, "Melebihi batas wajar 20% non-esensial", "Exceeds 20% non-essential threshold")
+                        : tr(lang, "Terkendali di bawah batas 20%", "Within healthy 20% threshold")}
+                    </span>
+                  </div>
+                </div>
+              );
+            })()}
+
+            {/* 2) Pemakaian Amenitas & Utilitas */}
+            <div
+              data-tutorial="consumption-resources"
+              className="rounded-2xl border border-line bg-surface p-3.5 text-xs"
+            >
+              <p className="font-semibold text-fg">
+                {tr(lang, "Pemakaian Amenitas & Utilitas", "Amenities & Utilities Usage")}
+              </p>
+              <p className="mt-0.5 text-[11px] text-subtle">
+                {tr(
+                  lang,
+                  "Frekuensi pengisian ulang / pembelian serta total belanja fasilitas bersama kamar.",
+                  "Refill/purchase frequency and total spend for shared room utilities and amenities.",
+                )}
+              </p>
+              <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                {consumption.utilityAmenityUsage.map((u) => (
+                  <div
+                    key={u.category}
+                    className="rounded-xl border border-line bg-surface2/55 px-3 py-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="flex items-center gap-1.5 font-medium text-fg">
+                        <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: u.hex }} />
+                        {u.label}
+                      </span>
+                      <span className="rp rounded-full bg-surface px-2 py-0.5 text-[10.5px] font-semibold text-muted ring-1 ring-inset ring-[var(--line)]">
+                        {u.count}×
+                      </span>
+                    </div>
+                    <p className="rp mt-1.5 text-[13.5px] font-semibold text-fg">{formatRp(u.totalSpend)}</p>
+                  </div>
+                ))}
+              </div>
+              <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line pt-2 text-[11.5px] text-muted">
+                <span className="font-medium text-subtle">
+                  {tr(lang, "Transaksi per penghuni:", "Purchases by roommate:")}
+                </span>
+                {state.members.map((m) => (
+                  <span key={m.id} className="rp">
+                    <span className={`font-medium ${memberNameColorClass(state.members, m.id, "text-fg")}`}>
+                      {m.name}
+                    </span>{" "}
+                    {consumption.perMemberCounts[m.id] ?? 0}×
+                  </span>
+                ))}
+              </div>
             </div>
 
             {consumption.purchaseCount === 0 ? (
               <>
-                {/* Keep compact status chips while hiding zeroed counts + per-member breakdown */}
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface2 px-2.5 py-1 text-[11.5px] font-medium text-fg">
-                    <Leaf size={12} className="text-ok" />
-                    {tr(
-                      lang,
-                      `${consumption.segregatedCount} pembuangan terpilah (${consumption.segregationPct}%)`,
-                      `${consumption.segregatedCount} segregated waste disposals (${consumption.segregationPct}%)`,
-                    )}
-                  </span>
-                  <span
-                    data-tutorial="consumption-duplicates"
-                    className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface2 px-2.5 py-1 text-[11.5px] text-muted"
-                  >
-                    <AlertTriangle size={12} className="text-subtle" />
-                    {tr(lang, "Tidak ada pembelian berulang (7h)", "No repeat purchases (7d)")}
+                <div
+                  data-tutorial="consumption-duplicates"
+                  className="flex items-center gap-2 rounded-xl border border-line bg-surface2/40 px-3.5 py-2 text-xs text-muted"
+                >
+                  <AlertTriangle size={13} className="shrink-0 text-subtle" />
+                  <span>
+                    {tr(lang, "Tidak ada pembelian berulang dalam 7 hari terakhir.", "No repeat purchases recorded in the last 7 days.")}
                   </span>
                 </div>
 
-                {/* Single clean empty message for Purchases & Waste tab */}
+                {/* Single clean empty message */}
                 <div className="rounded-2xl border border-dashed border-line bg-surface2/40 px-4 py-8 text-center">
                   <ShoppingBag size={20} className="mx-auto text-subtle" />
                   <p className="mt-2 text-sm font-medium text-fg">
@@ -472,64 +584,6 @@ export default function BudgetAnalyticsModal({
               </>
             ) : (
               <>
-                {/* Compact Essential Metrics Header */}
-                {(() => {
-                  const hasBudget = state.room.budget > 0;
-                  const projPct = hasBudget
-                    ? Math.round((consumption.projection.projectedSpend / state.room.budget) * 100)
-                    : null;
-                  const projColor =
-                    projPct === null
-                      ? "text-muted"
-                      : projPct > 100
-                        ? "text-bad"
-                        : projPct >= 80
-                          ? "text-warn"
-                          : "text-ok";
-                  return (
-                    <div className="flex flex-wrap items-start justify-between gap-2 rounded-xl border border-line bg-surface2/60 px-3.5 py-2.5">
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-                          <span className="rp text-base font-semibold text-fg">
-                            {formatRp(consumption.totalSpend)}
-                          </span>
-                          <span className="text-xs text-muted">
-                            {consumption.purchaseCount}{" "}
-                            {tr(lang, "pembelian selesai", consumption.purchaseCount === 1 ? "purchase" : "purchases")}
-                          </span>
-                        </div>
-                        <p className={`rp mt-0.5 text-[11.5px] font-medium ${projColor}`}>
-                          {tr(
-                            lang,
-                            `Proyeksi bulan ini: ${formatRp(consumption.projection.projectedSpend)}`,
-                            `Projected this month: ${formatRp(consumption.projection.projectedSpend)}`,
-                          )}
-                          {projPct !== null
-                            ? ` (${projPct}% ${tr(lang, "dari batas", "of cap")})`
-                            : ` (${tr(lang, "Tanpa batas", "No cap")})`}
-                        </p>
-                      </div>
-                      {period === "this_month" &&
-                        consumption.previousMonthComparison.hasComparison &&
-                        consumption.previousMonthComparison.deltaPct !== null && (
-                          <span
-                            className={`rp rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                              consumption.previousMonthComparison.deltaSpend > 0
-                                ? "bg-warn-soft text-warn"
-                                : consumption.previousMonthComparison.deltaSpend < 0
-                                  ? "bg-ok-soft text-ok"
-                                  : "bg-surface text-subtle"
-                            }`}
-                          >
-                            {consumption.previousMonthComparison.deltaSpend > 0 ? "+" : ""}
-                            {consumption.previousMonthComparison.deltaPct}% vs{" "}
-                            {consumption.previousMonthComparison.prevMonthLabel}
-                          </span>
-                        )}
-                    </div>
-                  );
-                })()}
-
                 {/* Primary Visualization: Single Category Donut */}
                 <div className="rounded-2xl border border-line bg-surface p-4">
                   <SimpleDonut
@@ -539,59 +593,6 @@ export default function BudgetAnalyticsModal({
                     centerValue={formatRp(consumption.totalSpend)}
                     ariaLabel={tr(lang, "Diagram donat pengeluaran per kategori pembelian", "Spending by purchase category donut chart")}
                   />
-                </div>
-
-                {/* Resource Consumption Events + Per-Member Counts (shown only when period has purchases) */}
-                <div
-                  data-tutorial="consumption-resources"
-                  className="rounded-2xl border border-line bg-surface p-3.5 text-xs"
-                >
-                  <p className="font-semibold text-fg">
-                    {tr(lang, "Kejadian Pembelian & Isi Ulang", "Purchase & Refill Event Counts")}
-                  </p>
-                  {consumption.resourceEvents.length > 0 && (
-                    <ul className="mt-2 divide-y divide-[var(--line)]">
-                      {consumption.resourceEvents.map((ev) => (
-                        <li key={ev.id} className="flex items-center justify-between gap-2 py-1.5 first:pt-0 last:pb-0">
-                          <span className="flex min-w-0 items-center gap-2 text-fg">
-                            <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: ev.hex }} />
-                            <span className="truncate">{lang === "en" ? ev.label : ev.idLabel}</span>
-                          </span>
-                          <span className="rp flex shrink-0 items-center gap-2">
-                            <strong className="text-fg">
-                              {ev.count}× {tr(lang, "kejadian", ev.count === 1 ? "event" : "events")}
-                            </strong>
-                            {ev.deltaCount !== null && (
-                              <span
-                                className={`rounded-full px-1.5 py-0.5 text-[10.5px] font-medium ${
-                                  ev.deltaCount > 0
-                                    ? "bg-warn-soft text-warn"
-                                    : ev.deltaCount < 0
-                                      ? "bg-ok-soft text-ok"
-                                      : "bg-surface2 text-subtle"
-                                }`}
-                              >
-                                {ev.deltaCount > 0 ? `+${ev.deltaCount}` : ev.deltaCount} MoM
-                              </span>
-                            )}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                  <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line pt-2 text-[11.5px] text-muted">
-                    <span className="font-medium text-subtle">
-                      {tr(lang, "Per penghuni:", "By roommate:")}
-                    </span>
-                    {state.members.map((m) => (
-                      <span key={m.id} className="rp">
-                        <span className={`font-medium ${memberNameColorClass(state.members, m.id, "text-fg")}`}>
-                          {m.name}
-                        </span>{" "}
-                        {consumption.perMemberCounts[m.id] ?? 0}×
-                      </span>
-                    ))}
-                  </div>
                 </div>
 
                 {/* Duplicate Purchase Warnings (7-day rolling window) */}
@@ -628,18 +629,6 @@ export default function BudgetAnalyticsModal({
                     </span>
                   </div>
                 )}
-
-                {/* Segregated Waste Line */}
-                <p className="flex items-center gap-2 rounded-xl border border-line bg-surface2/40 px-3.5 py-2 text-xs font-medium text-fg">
-                  <Leaf size={13} className="shrink-0 text-ok" />
-                  <span>
-                    {tr(
-                      lang,
-                      `${consumption.segregatedCount} pembuangan terpilah (${consumption.segregationPct}%)`,
-                      `${consumption.segregatedCount} segregated waste disposals (${consumption.segregationPct}%)`,
-                    )}
-                  </span>
-                </p>
 
                 {/* At Most ONE Concise Insight */}
                 {primaryConsumptionInsight && (

@@ -1,5 +1,4 @@
-import { isWasteChoreName } from "./actions";
-import { CATEGORIES, budgetSnapshot, categoryTotals, currentMonthExpenses } from "./budget";
+import { CATEGORIES, ESSENTIAL_CATEGORIES, budgetSnapshot, categoryTotals, currentMonthExpenses } from "./budget";
 import { formatRp } from "./format";
 import { type Lang, categoryLabel, getLang, tr } from "./i18nCore";
 import { memberChartHex, memberNameColorClass } from "./memberColors";
@@ -211,7 +210,7 @@ export type ConsumptionCategoryId =
   | "lpg"
   | "groceries"
   | "cleaning"
-  | "household"
+  | "amenities"
   | "other";
 
 export interface ConsumptionCategoryMeta {
@@ -227,8 +226,8 @@ export const CONSUMPTION_CATEGORIES: readonly ConsumptionCategoryMeta[] = [
   { id: "lpg", label: "LPG / Gas", idLabel: "LPG / Gas", hex: "#f97316" },
   { id: "groceries", label: "Groceries", idLabel: "Bahan Makanan", hex: "#10b981" },
   { id: "cleaning", label: "Cleaning Supplies", idLabel: "Perlengkapan Kebersihan", hex: "#14b8a6" },
-  { id: "household", label: "Household Supplies", idLabel: "Perlengkapan Rumah", hex: "#8b5cf6" },
-  { id: "other", label: "Other", idLabel: "Lainnya", hex: "#64748b" },
+  { id: "amenities", label: "Room Amenities", idLabel: "Amenitas", hex: "#6366f1" },
+  { id: "other", label: "Non-Essential / Other", idLabel: "Lainnya / Non-Esensial", hex: "#64748b" },
 ] as const;
 
 const CONSUMPTION_META_MAP = new Map<ConsumptionCategoryId, ConsumptionCategoryMeta>(
@@ -242,22 +241,23 @@ const CLEANING_RE =
   /\b(sabun\s*(?:cuci|pel|lantai|piring|kamar|mandi)?|detergen|deterjen|rinso|daia|pewangi|karbol|wipol|sunlight|mama\s*lemon|sikat|sapu|kain\s*pel|pembersih|disinfektan|pengharum|kantong\s*sampah|plastik\s*sampah|kamper|pemutih|vixal|harpic|so\s*klin)\b/i;
 const GROCERIES_RE =
   /\b(beras|minyak\s*goreng|telur|gula|kopi|teh|mie|mi\s*instan|indomie|bumbu|kecap|saus|garam|sayur|buah|lauk|snack|makanan|sembako|susu|roti|bawang|cabai|ayam|ikan|tahu|tempe|belanja\s*dapur|masak|minuman)\b/i;
-const HOUSEHOLD_RE =
-  /\b(tisu|tissue|baterai|bohlam|lampu|stopkontak|kabel|gembok|kunci|hanger|gantungan|ember|gayung|keset|sprei|bantal|perlengkapan\s*rumah|alat\s*rumah|wifi|internet|indihome|biznet|iuran|sampah\s*bulanan|sewa)\b/i;
+const AMENITIES_RE =
+  /\b(amenitas|fasilitas|tisu|tissue|baterai|bohlam|lampu|stopkontak|kabel|gembok|kunci|hanger|gantungan|ember|gayung|keset|sprei|bantal|perlengkapan\s*rumah|alat\s*rumah|wifi|internet|indihome|biznet|iuran|dispenser|kipas|setrika|sewa)\b/i;
 
 /**
- * Deterministic purchasing classifier using title, OCR receipt summary, receipt filename, and room category.
+ * Deterministic purchasing classifier using category, title, OCR receipt summary, and receipt filename.
  * Strictly classifies purchases; never fabricates physical utility units (kWh/litres/kg).
  */
 export function classifyPurchase(expense: Expense): ConsumptionCategoryId {
+  if (expense.category === "Amenitas") return "amenities";
   const text = `${expense.title ?? ""} ${expense.ocrSummary ?? ""} ${expense.receipt?.fileName ?? ""}`.trim();
 
   if (LPG_RE.test(text)) return "lpg";
   if (WATER_RE.test(text)) return "water";
   if (ELECTRICITY_RE.test(text)) return "electricity";
   if (CLEANING_RE.test(text)) return "cleaning";
+  if (AMENITIES_RE.test(text)) return "amenities";
   if (GROCERIES_RE.test(text)) return "groceries";
-  if (HOUSEHOLD_RE.test(text)) return "household";
 
   // Fallback to existing structured room Expense.category when text has no specific keyword
   if (expense.category === "Air") return "water";
@@ -323,6 +323,24 @@ export interface DuplicatePurchaseFlag {
   totalSpend: number;
 }
 
+export interface NonEssentialMetrics {
+  nonEssentialSpend: number;
+  nonEssentialCount: number;
+  essentialSpend: number;
+  totalSpend: number;
+  shareOfSpendPct: number;
+  shareOfBudgetPct: number | null;
+  status: "hemat" | "boros";
+}
+
+export interface UtilityAmenityStat {
+  category: "Amenitas" | "Air" | "Listrik";
+  label: string;
+  count: number;
+  totalSpend: number;
+  hex: string;
+}
+
 export interface ResponsibilityReport {
   roomName: string;
   monthLabel: string;
@@ -341,9 +359,8 @@ export interface ResponsibilityReport {
   } | null;
   MoM: PreviousMonthComparison;
   resourceEvents: ResourceEventStat[];
-  segregatedCount: number;
-  segregationPct: number;
-  wasteTotalCount: number;
+  nonEssential: NonEssentialMetrics;
+  utilityAmenityUsage: UtilityAmenityStat[];
   duplicateFlags: DuplicatePurchaseFlag[];
   projection: ConsumptionProjection;
 }
@@ -362,9 +379,8 @@ export interface ConsumptionAnalytics {
   perMemberCounts: Record<string, number>;
   resourceEvents: ResourceEventStat[];
   duplicatePurchases: DuplicatePurchaseFlag[];
-  segregatedCount: number;
-  segregationPct: number;
-  wasteTotalCount: number;
+  nonEssential: NonEssentialMetrics;
+  utilityAmenityUsage: UtilityAmenityStat[];
   insights: string[];
 }
 
@@ -541,14 +557,45 @@ export function computeConsumptionAnalytics(
     .filter((d) => d.count >= 2)
     .sort((a, b) => b.count - a.count || b.totalSpend - a.totalSpend);
 
-  const monthWasteEntries = state.expenses.filter((e) => {
-    if (e.cancelled || getWibDateParts(e.createdAt).monthKey !== nowWib.monthKey) return false;
-    const choreName = e.choreId ? (choreMap.get(e.choreId)?.name ?? "") : "";
-    return e.wasteSegregated === true || isWasteChoreName(e.title) || isWasteChoreName(choreName);
+  // 1) Meter Penggunaan Non-Esensial (Lainnya / non-esensial vs kebutuhan esensial kamar)
+  let nonEssentialSpend = 0;
+  let nonEssentialCount = 0;
+  for (const e of periodPurchases) {
+    if (!ESSENTIAL_CATEGORIES.has(e.category)) {
+      nonEssentialSpend += e.amount;
+      nonEssentialCount += 1;
+    }
+  }
+  const essentialSpend = Math.max(0, totalSpend - nonEssentialSpend);
+  const shareOfSpendPct = totalSpend > 0 ? Math.round((nonEssentialSpend / totalSpend) * 100) : 0;
+  const shareOfBudgetPct =
+    state.room.budget > 0 ? Math.round((nonEssentialSpend / state.room.budget) * 100) : null;
+  const nonEssential: NonEssentialMetrics = {
+    nonEssentialSpend,
+    nonEssentialCount,
+    essentialSpend,
+    totalSpend,
+    shareOfSpendPct,
+    shareOfBudgetPct,
+    status: shareOfSpendPct > 20 ? "boros" : "hemat",
+  };
+
+  // 2) Pemakaian Amenitas & Utilitas (Amenitas, Air, Listrik)
+  const utilityMeta: Array<{ category: "Amenitas" | "Air" | "Listrik"; label: string; hex: string }> = [
+    { category: "Amenitas", label: tr(lang, "Amenitas", "Amenities"), hex: "#6366f1" },
+    { category: "Air", label: tr(lang, "Air", "Water"), hex: "#0ea5e9" },
+    { category: "Listrik", label: tr(lang, "Listrik", "Electricity"), hex: "#f59e0b" },
+  ];
+  const utilityAmenityUsage: UtilityAmenityStat[] = utilityMeta.map((u) => {
+    const matching = periodPurchases.filter((e) => e.category === u.category);
+    return {
+      category: u.category,
+      label: u.label,
+      count: matching.length,
+      totalSpend: matching.reduce((sum, e) => sum + e.amount, 0),
+      hex: u.hex,
+    };
   });
-  const wasteTotalCount = monthWasteEntries.length;
-  const segregatedCount = monthWasteEntries.filter((e) => e.wasteSegregated === true).length;
-  const segregationPct = wasteTotalCount > 0 ? Math.round((segregatedCount / wasteTotalCount) * 100) : 0;
 
   // Strictly data-backed insights (never fabricated)
   const insights: string[] = [];
@@ -648,12 +695,13 @@ export function computeConsumptionAnalytics(
     );
   }
 
-  if (wasteTotalCount > 0) {
+  if (nonEssential.nonEssentialCount > 0) {
+    const statusWord = nonEssential.status === "boros" ? "Boros" : "Hemat";
     insights.push(
       tr(
         lang,
-        `${segregatedCount} pembuangan terpilah bulan ini (${segregationPct}% dari ${wasteTotalCount} pembuangan).`,
-        `${segregatedCount} segregated waste disposals this month (${segregationPct}% of ${wasteTotalCount}).`,
+        `Penggunaan non-esensial tercatat ${formatRp(nonEssential.nonEssentialSpend)} (${nonEssential.shareOfSpendPct}% dari total pengeluaran · status ${statusWord}).`,
+        `Non-essential spending reached ${formatRp(nonEssential.nonEssentialSpend)} (${nonEssential.shareOfSpendPct}% of total spend · ${statusWord}).`,
       ),
     );
   }
@@ -672,9 +720,8 @@ export function computeConsumptionAnalytics(
     perMemberCounts,
     resourceEvents,
     duplicatePurchases,
-    segregatedCount,
-    segregationPct,
-    wasteTotalCount,
+    nonEssential,
+    utilityAmenityUsage,
     insights,
   };
 }
@@ -707,9 +754,8 @@ export function buildResponsibilityReport(
       : null,
     MoM: analytics.previousMonthComparison,
     resourceEvents: analytics.resourceEvents,
-    segregatedCount: analytics.segregatedCount,
-    segregationPct: analytics.segregationPct,
-    wasteTotalCount: analytics.wasteTotalCount,
+    nonEssential: analytics.nonEssential,
+    utilityAmenityUsage: analytics.utilityAmenityUsage,
     duplicateFlags: analytics.duplicatePurchases,
     projection: analytics.projection,
   };
@@ -719,7 +765,7 @@ export function buildResponsibilityWaText(
   report: ResponsibilityReport,
   lang: Lang = getLang(),
 ): string {
-  const header = `*${tr(lang, "Laporan Konsumsi Bertanggung Jawab", "Responsible Consumption Report")} - ${report.roomName}* (${report.monthLabel})`;
+  const header = `*${tr(lang, "Ringkasan Utilitas & Non-Esensial", "Utilities & Non-Essential Summary")} - ${report.roomName}* (${report.monthLabel})`;
   const lines: string[] = [
     `${tr(lang, "Total belanja", "Total spend")}: ${formatRp(report.totalSpend)} (${report.purchaseCount} ${tr(lang, "transaksi", "purchases")})`,
   ];
@@ -749,21 +795,24 @@ export function buildResponsibilityWaText(
     );
   }
 
-  if (report.resourceEvents.length > 0) {
-    lines.push("");
-    lines.push(`*${tr(lang, "Kejadian Konsumsi Sumber Daya", "Resource Purchase/Refill Events")}*`);
-    for (const ev of report.resourceEvents.slice(0, 5)) {
-      const evName = lang === "en" ? ev.label : ev.idLabel;
-      lines.push(`- ${evName}: ${ev.count}× ${tr(lang, "kejadian", "events")}`);
-    }
-  }
-
+  const nonEssLabel = report.nonEssential.status === "boros" ? "Boros" : "Hemat";
   lines.push("");
+  lines.push(`*${tr(lang, "Meter Penggunaan Non-Esensial", "Non-Essential Spending Meter")}*`);
   lines.push(
-    `- ${tr(lang, "Pemilahan sampah", "Waste segregation")}: ${report.segregatedCount}/${report.wasteTotalCount} (${report.segregationPct}%)`,
+    `- ${tr(lang, "Pengeluaran non-esensial", "Non-essential spend")}: ${formatRp(report.nonEssential.nonEssentialSpend)} (${report.nonEssential.shareOfSpendPct}% ${tr(lang, "dari total belanja", "of total spend")} · ${nonEssLabel})`,
+  );
+  lines.push(
+    `- ${tr(lang, "Kebutuhan esensial kamar", "Essential room needs")}: ${formatRp(report.nonEssential.essentialSpend)}`,
   );
 
+  lines.push("");
+  lines.push(`*${tr(lang, "Pemakaian Amenitas & Utilitas", "Amenities & Utilities Usage")}*`);
+  for (const u of report.utilityAmenityUsage) {
+    lines.push(`- ${u.label}: ${u.count}× (${formatRp(u.totalSpend)})`);
+  }
+
   if (report.duplicateFlags.length > 0) {
+    lines.push("");
     lines.push(`*${tr(lang, "Catatan Pembelian Berulang (7h)", "Repeat Purchases (7d)")}*`);
     for (const dup of report.duplicateFlags) {
       lines.push(`- ${dup.choreName}: ${dup.count}× (${formatRp(dup.totalSpend)})`);

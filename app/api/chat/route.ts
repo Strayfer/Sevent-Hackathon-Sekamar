@@ -15,7 +15,7 @@ import {
 } from "@/lib/rotation";
 import type { Category, ChatAction, InlineChatCardType, RoomState, VerifyReceiptResult } from "@/lib/types";
 
-const VALID_CATEGORIES = new Set<Category>(["Air", "Listrik", "Pangan", "Kebersihan", "Lainnya"]);
+const VALID_CATEGORIES = new Set<Category>(["Air", "Listrik", "Pangan", "Kebersihan", "Amenitas", "Lainnya"]);
 const VALID_ACTION_TYPES = new Set<ChatAction["type"]>([
   "COMPLETE_TASK",
   "LOG_EXPENSE",
@@ -402,7 +402,7 @@ AKSI & KARTU INLINE:
 - DILARANG mengembalikan OPEN_MODAL untuk giliran, sejarah, patungan, budget, atau kalender.
 
 Balas HANYA 1 JSON valid:
-{"reply":"balasan","card":null|"chores"|"sejarah"|"patungan"|"budget"|"budget_chart"|"calendar_cta"|"manual_cta"|"responsibility","action":null|{"type":"COMPLETE_TASK"|"LOG_EXPENSE"|"TOGGLE_AWAY","taskId?":"id","title?":"judul","amount?":20000,"category?":"Air"|"Listrik"|"Pangan"|"Kebersihan"|"Lainnya","isPatungan?":true,"targetMemberId?":"id","isAway?":true}}`;
+{"reply":"balasan","card":null|"chores"|"sejarah"|"patungan"|"budget"|"budget_chart"|"calendar_cta"|"manual_cta"|"responsibility","action":null|{"type":"COMPLETE_TASK"|"LOG_EXPENSE"|"TOGGLE_AWAY","taskId?":"id","title?":"judul","amount?":20000,"category?":"Air"|"Listrik"|"Pangan"|"Kebersihan"|"Amenitas"|"Lainnya","isPatungan?":true,"targetMemberId?":"id","isAway?":true}}`;
 
   // Pass only the last 4 short user/assistant turns (truncated to 200 chars each, no bulky metadata)
   const rawHistory = (roomState.chatMessages ?? []).filter(

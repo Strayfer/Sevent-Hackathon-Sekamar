@@ -15,6 +15,7 @@ import {
   stashPendingInvite,
   updateOwnDisplayName,
 } from "@/lib/auth";
+import { setOffsetDays } from "@/lib/clock";
 import { createDemoState } from "@/lib/demo";
 import { getLang, tr, useLang } from "@/lib/i18n";
 import {
@@ -25,10 +26,12 @@ import {
 } from "@/lib/roomSync";
 import {
   applyIncomingRemoteState,
+  clearDemoRoomFromLocal,
   getServerSnapshot,
   getSessionServerSnapshot,
   getSessionSnapshot,
   getSnapshot,
+  loadDemoRoomFromLocal,
   setLocalSession,
   setState,
   setSyncStatus,
@@ -42,7 +45,6 @@ import {
   getCurrentTutorialStep,
   getTutorialServerSnapshot,
   getTutorialSnapshot,
-  isTutorialDone,
   startTutorial,
   subscribeTutorial,
 } from "@/lib/tutorial";
@@ -71,8 +73,8 @@ export default function Page() {
     role: "admin" | "member";
   } | null>(null);
 
-  // Isolated read-only synthetic demo mode (never writes to Supabase or exposes real rooms)
-  const [demoState, setDemoState] = useState<AppState | null>(null);
+  // Isolated offline interactive sandbox demo mode (stored strictly in localStorage, zero Supabase calls)
+  const [demoMode, setDemoMode] = useState(false);
 
   const [view, setView] = useState<"ai" | "setup" | "hub">("hub");
   const [newlyCreated, setNewlyCreated] = useState(false);
@@ -147,7 +149,7 @@ export default function Page() {
       const prof = await fetchOrCreateProfile(user);
       if (cancelled) return;
       setProfile(prof);
-      setDemoState(null);
+      setDemoMode(false);
 
       const rooms = await refreshUserRooms(user.id);
       if (cancelled) return;
@@ -268,7 +270,7 @@ export default function Page() {
     role: "admin" | "member",
     opts?: { newlyCreated?: boolean },
   ) {
-    setDemoState(null);
+    setDemoMode(false);
     setPendingInvite(null);
     setHubToast(null);
     selfDeletingRoomRef.current = null;
@@ -282,9 +284,7 @@ export default function Page() {
       setNewlyCreated(true);
       setView("setup");
       const uid = authSession?.user?.id ?? profile?.id ?? null;
-      if (uid && !isTutorialDone(uid)) {
-        startTutorial(uid);
-      }
+      startTutorial(uid);
     } else {
       setNewlyCreated(false);
       setView("ai");
@@ -321,7 +321,7 @@ export default function Page() {
   async function handleSignOut() {
     closeTutorialWithoutComplete();
     await signOutAccount();
-    setDemoState(null);
+    setDemoMode(false);
     setActiveMembership(null);
     setProfile(null);
     setMyRooms([]);
@@ -332,14 +332,25 @@ export default function Page() {
     setView("hub");
   }
 
-  function handleOpenReadOnlyDemo() {
-    setDemoState(createDemoState());
-    setView("ai");
+  function handleOpenDemo() {
+    const existingDemo = loadDemoRoomFromLocal();
+    const isFreshDemo = !existingDemo;
+    const demo = existingDemo ?? createDemoState();
+    setState(demo, { pushRemote: false });
+    setSyncStatus("offline");
+    setDemoMode(true);
+    setNewlyCreated(isFreshDemo);
+    setView("setup");
+    startTutorial("demo-judge");
   }
 
-  function handleExitReadOnlyDemo() {
+  function handleExitDemo() {
     closeTutorialWithoutComplete();
-    setDemoState(null);
+    clearDemoRoomFromLocal();
+    setOffsetDays(0);
+    setDemoMode(false);
+    setState(null, { pushRemote: false });
+    setSyncStatus("offline");
     setView("hub");
   }
 
@@ -347,22 +358,27 @@ export default function Page() {
     return <div className="h-dvh app-canvas" />;
   }
 
-  // Isolated read-only public demo preview (synthetic data, never synced to Supabase, zero impersonation)
-  if (!authSession && demoState) {
-    const demoMemberId = demoState.members[0]?.id ?? null;
+  // Isolated interactive offline Demo Mode (100% client-side localStorage sandbox, ZERO Supabase calls)
+  if (!authSession && demoMode && state?.isDemo) {
+    const demoMemberId = state.adminMemberId || state.members[0]?.id || null;
+    const demoMember = state.members.find((m) => m.id === demoMemberId) ?? state.members[0] ?? null;
     if (view === "setup") {
       return (
         <>
           <SetupScreen
-            state={demoState}
+            state={state}
             activeMemberId={demoMemberId}
-            userId="demo-visitor"
-            memberRole="member"
-            isReadOnlyDemo
+            userId="demo-judge"
+            memberRole="admin"
+            isDemoMode
             isOnboarding={false}
-            initialTab="umum"
-            onDone={() => setView("ai")}
-            onGoHome={handleExitReadOnlyDemo}
+            initialTab="tugas"
+            createdBanner={newlyCreated}
+            onDone={() => {
+              setNewlyCreated(false);
+              setView("ai");
+            }}
+            onGoHome={handleExitDemo}
           />
           <TutorialOverlay />
         </>
@@ -371,17 +387,31 @@ export default function Page() {
     return (
       <>
         <AIScreen
-          state={demoState}
+          state={state}
           activeMemberId={demoMemberId}
-          memberRole="member"
-          userProfile={{ id: "demo-visitor", email: "demo@sekamar.app", displayName: tr(lang, "Pengunjung Demo", "Demo Visitor") }}
+          memberRole="admin"
+          userProfile={{
+            id: "demo-judge",
+            email: "demo@sekamar.offline",
+            displayName: demoMember?.name ?? tr(lang, "Kelana (Juri)", "Kelana (Judge)"),
+          }}
           myRooms={[]}
-          isReadOnlyDemo
+          isDemoMode
           onSwitchRoom={() => {}}
-          onOpenRoomHub={handleExitReadOnlyDemo}
-          onUpdateProfileName={async () => ({ ok: false, error: tr(lang, "Mode Demo hanya lihat.", "Demo mode is read-only.") })}
+          onOpenRoomHub={handleExitDemo}
+          onUpdateProfileName={async (newName) => {
+            const clean = newName.trim().slice(0, 60);
+            if (clean.length < 2) {
+              return { ok: false, error: tr(lang, "Nama tampilan minimal 2 karakter.", "Display name must be at least 2 characters.") };
+            }
+            updateState((s) => ({
+              ...s,
+              members: s.members.map((m) => (m.id === demoMemberId ? { ...m, name: clean } : m)),
+            }));
+            return { ok: true };
+          }}
           onOpenSettings={() => setView("setup")}
-          onSignOut={handleExitReadOnlyDemo}
+          onSignOut={handleExitDemo}
         />
         <TutorialOverlay />
       </>
@@ -398,7 +428,7 @@ export default function Page() {
           setRecoveryMode(false);
           setView("hub");
         }}
-        onOpenReadOnlyDemo={handleOpenReadOnlyDemo}
+        onOpenReadOnlyDemo={handleOpenDemo}
       />
     );
   }

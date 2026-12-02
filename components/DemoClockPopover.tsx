@@ -10,7 +10,7 @@ import { formatLongIndoDate } from "@/lib/rotation";
 const POS_STORAGE_KEY = "sekamar:demoPopoverPos";
 const MARGIN = 8;
 const DEFAULT_INSET = 12;
-const HEADER_CLEARANCE = 52;
+const HEADER_CLEARANCE = 76;
 const DEFAULT_WIDTH = 260;
 const EST_HEIGHT = 176;
 

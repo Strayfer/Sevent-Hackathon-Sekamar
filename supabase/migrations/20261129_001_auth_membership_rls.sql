@@ -356,7 +356,7 @@ begin
       'name', v_clean_name,
       'description', v_clean_desc,
       'type', v_room_type,
-      'budget', 100000,
+      'budget', 500000,
       'reminderTime', '07:00',
       'requireProof', false,
       'requireTransactionProof', true,

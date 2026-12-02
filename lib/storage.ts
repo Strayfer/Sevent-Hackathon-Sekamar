@@ -1,3 +1,4 @@
+import { DEFAULT_DEMO_MONTHLY_BUDGET, DEFAULT_MONTHLY_BUDGET } from "./budget";
 import { isValidMemberColor } from "./memberColors";
 import { clampDays, getLocalDateStr } from "./rotation";
 import { normalizeRoomCode, supabase } from "./supabase";
@@ -14,6 +15,8 @@ import type {
 } from "./types";
 
 const ROOM_KEY = "sekamar_room_state_v5";
+const DEMO_ROOM_KEY = "sekamar_demo_state_v2";
+const LEGACY_DEMO_ROOM_KEYS = ["sekamar_demo_state_v1"];
 const SESSION_KEY = "sekamar_session_v1";
 const OLD_KEYS = [
   "sekamar:v1",
@@ -38,7 +41,7 @@ const syncListeners = new Set<() => void>();
 let channel: BroadcastChannel | null = null;
 let syncInitialized = false;
 
-const VALID_CATEGORIES = new Set<Category>(["Air", "Listrik", "Pangan", "Kebersihan", "Lainnya"]);
+const VALID_CATEGORIES = new Set<Category>(["Air", "Listrik", "Pangan", "Kebersihan", "Amenitas", "Lainnya"]);
 const VALID_MODES = new Set<ChoreMode>(["shift", "interval", "event"]);
 const VALID_CARDS = new Set([
   "entry",
@@ -209,6 +212,9 @@ export function normalizeRoomState(raw: unknown): AppState | null {
 
   const rawMsgs = Array.isArray(parsed.chatMessages) ? parsed.chatMessages : parsed.messages;
 
+  const isDemo = Boolean(parsed.isDemo);
+  const fallbackBudget = isDemo ? DEFAULT_DEMO_MONTHLY_BUDGET : DEFAULT_MONTHLY_BUDGET;
+
   return {
     version: 5,
     roomCode,
@@ -219,7 +225,7 @@ export function normalizeRoomState(raw: unknown): AppState | null {
       name: roomName,
       description: typeof rawRoom?.description === "string" ? rawRoom.description : "",
       type: rawRoom?.type ?? "Kost",
-      budget: typeof rawRoom?.budget === "number" ? rawRoom.budget : 100000,
+      budget: typeof rawRoom?.budget === "number" ? rawRoom.budget : fallbackBudget,
       reminderTime: rawRoom?.reminderTime ?? "07:00",
       requireProof: Boolean(rawRoom?.requireProof),
       requireTransactionProof: resolvedRequireProof,
@@ -229,7 +235,7 @@ export function normalizeRoomState(raw: unknown): AppState | null {
     chores: Array.isArray(parsed.chores) ? parsed.chores.map((c) => normalizeChore(c, memberIds)) : [],
     expenses: Array.isArray(parsed.expenses) ? parsed.expenses.map(normalizeExpense) : [],
     chatMessages: normalizeChatMessages(rawMsgs),
-    isDemo: Boolean(parsed.isDemo),
+    isDemo,
   };
 }
 
@@ -255,7 +261,8 @@ function loadRoomFromLocal(): AppState | null {
 function writeRoomToLocal(next: AppState | null): void {
   try {
     if (next) {
-      localStorage.setItem(ROOM_KEY, JSON.stringify(next));
+      const key = next.isDemo ? DEMO_ROOM_KEY : ROOM_KEY;
+      localStorage.setItem(key, JSON.stringify(next));
     } else {
       localStorage.removeItem(ROOM_KEY);
     }
@@ -270,6 +277,38 @@ function writeRoomToLocal(next: AppState | null): void {
         );
       }
     }
+  }
+}
+
+export function loadDemoRoomFromLocal(): AppState | null {
+  try {
+    for (const oldKey of LEGACY_DEMO_ROOM_KEYS) {
+      localStorage.removeItem(oldKey);
+    }
+    const raw = localStorage.getItem(DEMO_ROOM_KEY);
+    if (!raw) return null;
+    const normalized = normalizeRoomState(JSON.parse(raw));
+    if (!normalized) return null;
+    const migratedBudget =
+      normalized.room.budget === 100000 ? DEFAULT_DEMO_MONTHLY_BUDGET : normalized.room.budget;
+    return {
+      ...normalized,
+      isDemo: true,
+      room: { ...normalized.room, budget: migratedBudget },
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function clearDemoRoomFromLocal(): void {
+  try {
+    for (const oldKey of LEGACY_DEMO_ROOM_KEYS) {
+      localStorage.removeItem(oldKey);
+    }
+    localStorage.removeItem(DEMO_ROOM_KEY);
+  } catch {
+    // ignore
   }
 }
 
@@ -298,12 +337,16 @@ function initMultiTabSync(): void {
   syncInitialized = true;
 
   const reloadFromStorage = () => {
-    cache = loadRoomFromLocal();
+    if (cache?.isDemo) {
+      cache = loadDemoRoomFromLocal() ?? cache;
+    } else {
+      cache = loadRoomFromLocal();
+    }
     roomListeners.forEach((l) => l());
   };
 
   window.addEventListener("storage", (e) => {
-    if (e.key === ROOM_KEY || e.key === null) reloadFromStorage();
+    if (e.key === ROOM_KEY || e.key === DEMO_ROOM_KEY || e.key === null) reloadFromStorage();
     if (e.key === SESSION_KEY || e.key === null) {
       sessionCache = loadLocalSession();
       sessionListeners.forEach((l) => l());
@@ -335,10 +378,10 @@ export function getServerSnapshot(): Snapshot {
   return undefined;
 }
 
-/** Set state locally + optionally push to Supabase (default true). */
+/** Set state locally + optionally push to Supabase (default true; NEVER pushes demo state). */
 export function setState(next: AppState | null, opts?: { pushRemote?: boolean }): void {
   initMultiTabSync();
-  const pushRemote = opts?.pushRemote ?? true;
+  const pushRemote = (opts?.pushRemote ?? true) && !next?.isDemo;
   if (next) {
     const trimmed: AppState = { ...next, chatMessages: next.chatMessages.slice(-80) };
     cache = trimmed;
@@ -356,17 +399,18 @@ export function setState(next: AppState | null, opts?: { pushRemote?: boolean })
   roomListeners.forEach((l) => l());
 }
 
-/** Optimistically mutate shared room state, bump stateVersion, persist locally, and upsert to Supabase. */
+/** Optimistically mutate shared room state, bump stateVersion, persist locally, and upsert to Supabase (skipped for Demo Mode). */
 export function updateState(fn: (s: AppState) => AppState): void {
   const cur = getSnapshot();
   if (!cur) return;
   const mutated = fn(cur);
   const next: AppState = {
     ...mutated,
+    isDemo: cur.isDemo,
     stateVersion: (cur.stateVersion || 1) + 1,
     chatMessages: mutated.chatMessages.slice(-80),
   };
-  setState(next, { pushRemote: true });
+  setState(next, { pushRemote: !cur.isDemo });
 }
 
 /** Merge an incoming Supabase Realtime state ONLY when stateVersion is strictly newer (preserving local activeMemberId). */

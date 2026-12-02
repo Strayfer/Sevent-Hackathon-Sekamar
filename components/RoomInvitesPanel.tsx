@@ -45,14 +45,16 @@ export default function RoomInvitesPanel({
   roomCode,
   roomName,
   members,
+  disabledInDemo = false,
 }: {
   roomCode: string;
   roomName: string;
   members: Member[];
+  disabledInDemo?: boolean;
 }) {
   const lang = useLang();
   const [invites, setInvites] = useState<RoomInviteRecord[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!disabledInDemo);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [label, setLabel] = useState("");
   const [expiresHours, setExpiresHours] = useState(72);
@@ -64,10 +66,20 @@ export default function RoomInvitesPanel({
   const [copiedKind, setCopiedKind] = useState<"link" | "code" | null>(null);
   const [err, setErr] = useState("");
 
+  const demoDisabledTip = tr(
+    lang,
+    "Fitur undang anggota dinonaktifkan pada Mode Demo offline",
+    "Member invitations are disabled in offline Demo Mode",
+  );
+
   // Unclaimed legacy members (existing member entries without an authenticated userId yet)
   const unclaimedLegacy = members.filter((m) => !m.userId);
 
   const loadInvites = useCallback(async () => {
+    if (disabledInDemo) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       const list = await listRoomInvites(roomCode);
@@ -76,9 +88,10 @@ export default function RoomInvitesPanel({
     } finally {
       setLoading(false);
     }
-  }, [roomCode]);
+  }, [roomCode, disabledInDemo]);
 
   useEffect(() => {
+    if (disabledInDemo) return;
     let cancelled = false;
     void listRoomInvites(roomCode).then((list) => {
       if (cancelled) return;
@@ -89,11 +102,11 @@ export default function RoomInvitesPanel({
     return () => {
       cancelled = true;
     };
-  }, [roomCode]);
+  }, [roomCode, disabledInDemo]);
 
   async function handleCreateInvite(e: React.FormEvent) {
     e.preventDefault();
-    if (creating) return;
+    if (disabledInDemo || creating) return;
     setCreating(true);
     setErr("");
     try {
@@ -173,17 +186,35 @@ export default function RoomInvitesPanel({
       </div>
 
       {/* Create Invitation Form */}
-      <form className="mt-3.5 flex flex-col gap-2.5" onSubmit={(e) => void handleCreateInvite(e)}>
+      {disabledInDemo && (
+        <div
+          role="status"
+          title={demoDisabledTip}
+          className="mt-3 rounded-xl border border-amber-500/35 bg-warn-soft px-3 py-2 text-xs font-medium text-warn"
+        >
+          {demoDisabledTip}
+        </div>
+      )}
+
+      <form
+        className={`mt-3.5 flex flex-col gap-2.5 ${disabledInDemo ? "opacity-55" : ""}`}
+        title={disabledInDemo ? demoDisabledTip : undefined}
+        onSubmit={(e) => void handleCreateInvite(e)}
+      >
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
           <input
             className="input py-1.5 text-xs sm:col-span-1"
             placeholder={tr(lang, "Label (misal: Untuk Satria)", "Label (e.g., For Satria)")}
             value={label}
+            disabled={disabledInDemo}
+            title={disabledInDemo ? demoDisabledTip : undefined}
             onChange={(e) => setLabel(e.target.value)}
           />
           <select
             className="input py-1.5 text-xs"
             value={expiresHours}
+            disabled={disabledInDemo}
+            title={disabledInDemo ? demoDisabledTip : undefined}
             onChange={(e) => setExpiresHours(Number(e.target.value))}
             aria-label={tr(lang, "Masa berlaku undangan", "Invitation expiration")}
           >
@@ -194,7 +225,8 @@ export default function RoomInvitesPanel({
           <select
             className="input py-1.5 text-xs"
             value={claimMemberId ? 1 : maxUses}
-            disabled={Boolean(claimMemberId)}
+            disabled={disabledInDemo || Boolean(claimMemberId)}
+            title={disabledInDemo ? demoDisabledTip : undefined}
             onChange={(e) => setMaxUses(Number(e.target.value))}
             aria-label={tr(lang, "Batas pemakaian", "Max uses")}
           >
@@ -204,7 +236,7 @@ export default function RoomInvitesPanel({
           </select>
         </div>
 
-        {unclaimedLegacy.length > 0 && (
+        {unclaimedLegacy.length > 0 && !disabledInDemo && (
           <div className="flex flex-wrap items-center gap-2">
             <label htmlFor="claim-legacy" className="text-[11.5px] text-muted">
               {tr(lang, "Kaitkan profil lama (opsional):", "Link legacy member (optional):")}
@@ -225,11 +257,27 @@ export default function RoomInvitesPanel({
           </div>
         )}
 
-        <div>
-          <button type="submit" className="btn btn-primary btn-sm" disabled={creating}>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="submit"
+            className="btn btn-primary btn-sm"
+            disabled={disabledInDemo || creating}
+            title={disabledInDemo ? demoDisabledTip : undefined}
+          >
             {creating ? <Loader2 size={13} className="animate-spin" /> : <Plus size={13} />}
             {tr(lang, "Buat Undangan Privat", "Generate Private Invite")}
           </button>
+          {disabledInDemo && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled
+              title={demoDisabledTip}
+            >
+              <Link2 size={13} />
+              {tr(lang, "Salin Tautan", "Copy Link")}
+            </button>
+          )}
         </div>
       </form>
 

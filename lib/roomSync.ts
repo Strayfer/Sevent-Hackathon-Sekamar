@@ -1,3 +1,4 @@
+import { DEFAULT_MONTHLY_BUDGET } from "./budget";
 import { applyIncomingRemoteState, normalizeRoomState, setSyncStatus } from "./storage";
 import { normalizeRoomCode, supabase } from "./supabase";
 import type { AppState, RoomInviteRecord, RoomMembershipSummary, RoomType } from "./types";
@@ -92,9 +93,25 @@ export async function createRoomWithAdmin(
     role?: "admin";
     state?: unknown;
   };
-  const state = normalizeRoomState(payload.state);
-  if (!state || !payload.room_code || !payload.member_id) {
+  const normalized = normalizeRoomState(payload.state);
+  if (!normalized || !payload.room_code || !payload.member_id) {
     return { ok: false, error: "Data kamar baru tidak lengkap." };
+  }
+  const state: AppState =
+    normalized.room.budget === 100000 &&
+    normalized.stateVersion === 1 &&
+    normalized.chores.length === 0 &&
+    normalized.expenses.length === 0
+      ? {
+          ...normalized,
+          room: { ...normalized.room, budget: DEFAULT_MONTHLY_BUDGET },
+        }
+      : normalized;
+  if (state !== normalized) {
+    void supabase
+      .from("rooms")
+      .update({ state, updated_at: new Date().toISOString() })
+      .eq("code", payload.room_code);
   }
   return {
     ok: true,

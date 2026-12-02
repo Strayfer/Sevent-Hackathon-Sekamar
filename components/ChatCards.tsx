@@ -41,7 +41,7 @@ import {
   turnLabel,
 } from "@/lib/rotation";
 import { formatRp, shortHash } from "@/lib/format";
-import { cancelEntry, doneChore, isWasteChoreName, pushMsg, setPatunganSharePaid } from "@/lib/actions";
+import { cancelEntry, doneChore, pushMsg, setPatunganSharePaid } from "@/lib/actions";
 import { memberChartHex, memberNameColorClass } from "@/lib/memberColors";
 import { activePatunganBills } from "@/lib/patungan";
 import { buildWhatsAppDeepLink, formatDailyBriefingWhatsApp } from "@/lib/share";
@@ -56,6 +56,7 @@ const CATEGORY_HEX: Record<Category, string> = {
   Listrik: "#f59e0b",
   Pangan: "#f97316",
   Kebersihan: "#10b981",
+  Amenitas: "#6366f1",
   Lainnya: "#8b5cf6",
 };
 
@@ -399,14 +400,12 @@ export function ChoreActionButtons({
 }) {
   const lang = useLang();
   const [confirming, setConfirming] = useState(false);
-  const [wasteSegregated, setWasteSegregated] = useState(false);
   const effId = getEffectiveAssignee(chore, state.members, nowDate);
   const isMine = !!effId && effId === activeMemberId;
   const todayStr = getLocalDateStr(nowDate);
   const dueInterval = chore.mode === "interval" && isIntervalTaskDue(chore, todayStr);
   const primaryBtn = isMine && (chore.mode === "event" || dueInterval);
   const hasCost = (chore.cost ?? 0) > 0;
-  const showWasteToggle = !hasCost && isWasteChoreName(chore.name);
 
   const isAdmin =
     !readOnly && (memberRole ? memberRole === "admin" : !!activeMemberId && activeMemberId === state.adminMemberId);
@@ -417,20 +416,6 @@ export function ChoreActionButtons({
   return (
     <>
       <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
-        {showWasteToggle && (
-          <label
-            data-tutorial="waste-segregated"
-            className="inline-flex cursor-pointer items-center gap-1.5 text-[11.5px] text-muted select-none"
-          >
-            <input
-              type="checkbox"
-              checked={wasteSegregated}
-              onChange={(e) => setWasteSegregated(e.target.checked)}
-              className="h-3.5 w-3.5 rounded accent-[var(--accent)]"
-            />
-            <span>{tr(lang, "Sampah terpilah (organik/anorganik)", "Waste segregated")}</span>
-          </label>
-        )}
         <button
           type="button"
           data-tutorial={hasCost ? "proof-upload" : undefined}
@@ -440,8 +425,6 @@ export function ChoreActionButtons({
             if (hasCost) {
               setConfirming(true);
             } else {
-              const seg = showWasteToggle ? wasteSegregated : undefined;
-              setWasteSegregated(false);
               updateState((s) =>
                 doneChore(
                   s,
@@ -455,7 +438,6 @@ export function ChoreActionButtons({
                   undefined,
                   undefined,
                   lang,
-                  seg,
                 ),
               );
             }
@@ -1082,12 +1064,15 @@ export default function ChatCardView({
             ? "text-warn"
             : "text-ok";
 
+    const nonEss = report.nonEssential;
+    const isBoros = nonEss.status === "boros";
+
     return (
       <div className="mt-3 space-y-2.5 border-t border-line pt-3 text-[13px]">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 font-semibold text-fg">
             <Leaf size={14} className="text-ok" />
-            <span>{tr(lang, "Laporan Konsumsi Bertanggung Jawab", "Responsible Consumption Report")}</span>
+            <span>{tr(lang, "Ringkasan Utilitas & Non-Esensial", "Utilities & Non-Essential Summary")}</span>
           </div>
           <span className="rounded-full bg-surface2 px-2 py-0.5 text-[11px] font-medium text-muted">
             {report.monthLabel}
@@ -1118,32 +1103,32 @@ export default function ChatCardView({
             </div>
           )}
           <div>
-            <p className="text-subtle">{tr(lang, "Sampah Terpilah", "Waste Segregated")}</p>
-            <p className="font-medium text-fg">
-              {report.segregatedCount}/{report.wasteTotalCount} ({report.segregationPct}%)
+            <p className="text-subtle">{tr(lang, "Penggunaan Non-Esensial", "Non-Essential Spend")}</p>
+            <p className={`rp font-semibold ${isBoros ? "text-bad" : "text-ok"}`}>
+              {formatRp(nonEss.nonEssentialSpend)} ({nonEss.shareOfSpendPct}% · {isBoros ? "Boros" : "Hemat"})
             </p>
           </div>
         </div>
 
-        {report.resourceEvents.length > 0 && (
-          <div>
-            <p className="mb-1 text-[11.5px] font-medium text-muted">
-              {tr(lang, "Kejadian Konsumsi (pembelian/isi ulang)", "Resource Events (purchase/refill count)")}
-            </p>
-            <div className="flex flex-wrap gap-1.5">
-              {report.resourceEvents.slice(0, 5).map((ev) => (
-                <span
-                  key={ev.id}
-                  className="inline-flex items-center gap-1 rounded-full border border-line bg-surface px-2 py-0.5 text-[11.5px] text-fg"
-                >
-                  <span className="h-2 w-2 rounded-full" style={{ backgroundColor: ev.hex }} />
-                  <span>{lang === "en" ? ev.label : ev.idLabel}:</span>
-                  <strong className="rp">{ev.count}×</strong>
-                </span>
-              ))}
-            </div>
+        <div>
+          <p className="mb-1 text-[11.5px] font-medium text-muted">
+            {tr(lang, "Pemakaian Amenitas & Utilitas", "Amenities & Utilities Usage")}
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            {report.utilityAmenityUsage.map((u) => (
+              <span
+                key={u.category}
+                className="inline-flex items-center gap-1 rounded-full border border-line bg-surface px-2 py-0.5 text-[11.5px] text-fg"
+              >
+                <span className="h-2 w-2 rounded-full" style={{ backgroundColor: u.hex }} />
+                <span>{u.label}:</span>
+                <strong className="rp">
+                  {u.count}× ({formatRp(u.totalSpend)})
+                </strong>
+              </span>
+            ))}
           </div>
-        )}
+        </div>
 
         {report.duplicateFlags.length > 0 && (
           <div className="space-y-1 rounded-xl border border-amber-500/30 bg-warn-soft px-2.5 py-2 text-[12px] text-warn">

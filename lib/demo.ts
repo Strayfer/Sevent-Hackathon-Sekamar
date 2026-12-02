@@ -1,3 +1,4 @@
+import { DEFAULT_DEMO_MONTHLY_BUDGET, DEFAULT_MONTHLY_BUDGET } from "./budget";
 import { getLocalDateStr } from "./rotation";
 import { normalizeRoomCode } from "./supabase";
 import type { AppState, Expense, Member } from "./types";
@@ -101,7 +102,7 @@ export function createEmptyState(
     room: {
       name: roomName.trim(),
       type: "Kost",
-      budget: 100000,
+      budget: DEFAULT_MONTHLY_BUDGET,
       reminderTime: "07:00",
       requireProof: false,
       requireTransactionProof: true,
@@ -155,9 +156,9 @@ export function createDemoState(now: number = Date.now()): AppState {
     adminMemberId: "m-kelana",
     room: {
       name: "Kos Melati 2B (Demo)",
-      description: "Kamar contoh sintetis (hanya lihat) — terisolasi dari data pengguna nyata.",
+      description: "Kamar demo interaktif offline — tersimpan lokal di browser tanpa menyentuh server.",
       type: "Kost",
-      budget: 100000,
+      budget: DEFAULT_DEMO_MONTHLY_BUDGET,
       reminderTime: "07:00",
       requireProof: false,
       requireTransactionProof: true,
@@ -168,10 +169,10 @@ export function createDemoState(now: number = Date.now()): AppState {
       {
         id: "c-sampah",
         name: "Buang Sampah",
-        mode: "shift",
+        mode: "interval",
         durationDays: 7,
         periodStartDate: todayStr,
-        intervalDays: 1,
+        intervalDays: 2,
         rotationOrder: ["m-kelana", "m-satria", "m-wildan", "m-bagas"],
         currentAssigneeId: "m-kelana",
         cost: 0,
@@ -181,7 +182,7 @@ export function createDemoState(now: number = Date.now()): AppState {
       {
         id: "c-pel",
         name: "Sapu & Pel Lantai",
-        mode: "interval",
+        mode: "shift",
         durationDays: 7,
         periodStartDate: todayStr,
         intervalDays: 3,
@@ -198,8 +199,8 @@ export function createDemoState(now: number = Date.now()): AppState {
         durationDays: 7,
         periodStartDate: todayStr,
         intervalDays: 1,
-        rotationOrder: ["m-bagas", "m-kelana", "m-satria", "m-wildan"],
-        currentAssigneeId: "m-bagas",
+        rotationOrder: ["m-wildan", "m-bagas", "m-kelana", "m-satria"],
+        currentAssigneeId: "m-wildan",
         cost: 20000,
         category: "Air",
         isPatungan: false,
@@ -211,8 +212,8 @@ export function createDemoState(now: number = Date.now()): AppState {
         durationDays: 7,
         periodStartDate: todayStr,
         intervalDays: 1,
-        rotationOrder: ["m-wildan", "m-bagas", "m-kelana", "m-satria"],
-        currentAssigneeId: "m-wildan",
+        rotationOrder: ["m-bagas", "m-kelana", "m-satria", "m-wildan"],
+        currentAssigneeId: "m-bagas",
         cost: 100000,
         category: "Listrik",
         isPatungan: false,

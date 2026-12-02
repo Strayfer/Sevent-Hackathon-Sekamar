@@ -1,6 +1,17 @@
 import type { BudgetStatus, Category, Expense } from "./types";
 
-export const CATEGORIES: Category[] = ["Air", "Listrik", "Pangan", "Kebersihan", "Lainnya"];
+export const DEFAULT_MONTHLY_BUDGET = 500_000;
+export const DEFAULT_DEMO_MONTHLY_BUDGET = 300_000;
+
+export const CATEGORIES: Category[] = ["Air", "Listrik", "Pangan", "Kebersihan", "Amenitas", "Lainnya"];
+
+export const ESSENTIAL_CATEGORIES: ReadonlySet<Category> = new Set<Category>([
+  "Air",
+  "Listrik",
+  "Pangan",
+  "Kebersihan",
+  "Amenitas",
+]);
 
 export function currentMonthExpenses(expenses: Expense[], now: number): Expense[] {
   const d = new Date(now);
@@ -21,6 +32,7 @@ export function categoryTotals(expenses: Expense[], now: number): Record<Categor
     Air: 0,
     Pangan: 0,
     Kebersihan: 0,
+    Amenitas: 0,
     Lainnya: 0,
   };
   for (const e of currentMonthExpenses(expenses, now)) {

@@ -7,6 +7,7 @@ import { getCurrentAccessToken } from "@/lib/auth";
 import { formatRp, isReceiptAmountMatch } from "@/lib/format";
 import { type Lang, getLang, tr, useLang } from "@/lib/i18n";
 import { compressReceiptImage } from "@/lib/image";
+import { getSnapshot } from "@/lib/storage";
 import type { VerifyReceiptResult } from "@/lib/types";
 
 /** Format a local timestamp cleanly for proof lightbox transparency. */
@@ -27,12 +28,33 @@ export function formatProofTimestamp(ts: number | string, lang: Lang = getLang()
   }
 }
 
-/** Client helper calling POST /api/verify-receipt (Groq Vision qwen/qwen3.8-27b) with graceful fallback. */
+/** Client helper calling POST /api/verify-receipt (or client-side simulation in offline Demo Mode). */
 export async function verifyReceiptWithApi(
   imageDataUrl: string,
   expectedTask?: string,
   expectedAmount?: number,
+  isDemoMode?: boolean,
 ): Promise<VerifyReceiptResult> {
+  const inDemo = isDemoMode ?? Boolean(getSnapshot()?.isDemo);
+  if (inDemo) {
+    await new Promise((resolve) => window.setTimeout(resolve, 420));
+    const lang = getLang();
+    const resolvedAmount = typeof expectedAmount === "number" && expectedAmount > 0 ? expectedAmount : 25000;
+    const itemName = expectedTask?.trim() || tr(lang, "Pembelian Kamar", "Room Purchase");
+    return {
+      isValidReceipt: true,
+      amount: resolvedAmount,
+      merchant: tr(lang, "Merchant QRIS Demo (Offline)", "Demo QRIS Merchant (Offline)"),
+      itemGuess: itemName,
+      summary: tr(
+        lang,
+        `Struk terverifikasi (Mode Demo) · ${formatRp(resolvedAmount)}`,
+        `Receipt verified (Demo Mode) · ${formatRp(resolvedAmount)}`,
+      ),
+      fallback: false,
+    };
+  }
+
   try {
     const token = await getCurrentAccessToken();
     const headers: Record<string, string> = { "Content-Type": "application/json" };

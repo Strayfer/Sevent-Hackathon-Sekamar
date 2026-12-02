@@ -132,11 +132,22 @@ export async function updateOwnDisplayName(
   return { ok: true, displayName: clean };
 }
 
+function isSupabaseRateLimit(error: { message?: string; status?: number }): boolean {
+  if (error.status === 429) return true;
+  const msg = (error.message ?? "").toLowerCase();
+  return (
+    msg.includes("rate limit") ||
+    msg.includes("email rate limit exceeded") ||
+    msg.includes("too many requests") ||
+    msg.includes("over_email_send_rate_limit")
+  );
+}
+
 export async function signUpWithEmail(
   displayName: string,
   email: string,
   password: string,
-): Promise<{ ok: boolean; needsConfirmation?: boolean; error?: string }> {
+): Promise<{ ok: boolean; needsConfirmation?: boolean; error?: string; rateLimited?: boolean }> {
   if (!supabase) {
     return { ok: false, error: "Layanan autentikasi Supabase belum tersedia." };
   }
@@ -154,6 +165,9 @@ export async function signUpWithEmail(
   });
 
   if (error) {
+    if (isSupabaseRateLimit(error)) {
+      return { ok: false, error: error.message || "Email rate limit exceeded", rateLimited: true };
+    }
     const msg = error.message.toLowerCase();
     if (msg.includes("already registered") || msg.includes("already exists") || msg.includes("duplicate")) {
       return { ok: false, error: "Email ini sudah terdaftar. Silakan masuk atau reset kata sandi." };
@@ -173,7 +187,7 @@ export async function signUpWithEmail(
 export async function signInWithEmail(
   email: string,
   password: string,
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; error?: string; rateLimited?: boolean }> {
   if (!supabase) {
     return { ok: false, error: "Layanan autentikasi Supabase belum tersedia." };
   }
@@ -183,6 +197,9 @@ export async function signInWithEmail(
   });
 
   if (error) {
+    if (isSupabaseRateLimit(error)) {
+      return { ok: false, error: error.message || "Email rate limit exceeded", rateLimited: true };
+    }
     const msg = error.message.toLowerCase();
     if (msg.includes("email not confirmed")) {
       return { ok: false, error: "Email belum diverifikasi. Periksa kotak masuk atau folder spam emailmu." };
@@ -195,7 +212,9 @@ export async function signInWithEmail(
   return { ok: true };
 }
 
-export async function sendPasswordResetEmail(email: string): Promise<{ ok: boolean; error?: string }> {
+export async function sendPasswordResetEmail(
+  email: string,
+): Promise<{ ok: boolean; error?: string; rateLimited?: boolean }> {
   if (!supabase) {
     return { ok: false, error: "Layanan autentikasi Supabase belum tersedia." };
   }
@@ -203,7 +222,12 @@ export async function sendPasswordResetEmail(email: string): Promise<{ ok: boole
   const { error } = await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase(), {
     redirectTo,
   });
-  if (error) return { ok: false, error: error.message };
+  if (error) {
+    if (isSupabaseRateLimit(error)) {
+      return { ok: false, error: error.message || "Email rate limit exceeded", rateLimited: true };
+    }
+    return { ok: false, error: error.message };
+  }
   return { ok: true };
 }
 

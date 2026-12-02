@@ -52,6 +52,7 @@ import {
   checkRollingDuplicatePurchase,
   guessCategory,
   matchChoreByText,
+  respond,
 } from "@/lib/assistant";
 import { getCurrentAccessToken } from "@/lib/auth";
 import { budgetSnapshot } from "@/lib/budget";
@@ -476,6 +477,7 @@ function UserAccountMenu({
   memberRole,
   myRooms,
   isReadOnlyDemo,
+  isDemoMode = false,
   onSwitchRoom,
   onOpenRoomHub,
   onUpdateProfileName,
@@ -488,6 +490,7 @@ function UserAccountMenu({
   memberRole: "admin" | "member";
   myRooms: RoomMembershipSummary[];
   isReadOnlyDemo: boolean;
+  isDemoMode?: boolean;
   onSwitchRoom: (roomCode: string) => void;
   onOpenRoomHub: () => void;
   onUpdateProfileName: (name: string) => Promise<{ ok: boolean; error?: string }>;
@@ -609,7 +612,7 @@ function UserAccountMenu({
           {/* Separate Room Switcher (never changes user identity) */}
           {!isReadOnlyDemo && (
             <div className="border-b border-line py-1.5">
-              {otherRooms.length > 0 && (
+              {!isDemoMode && otherRooms.length > 0 && (
                 <div className="mb-1">
                   <p className="px-1.5 pb-1 text-[10.5px] font-medium text-subtle">
                     {tr(lang, "Ganti Kamar", "Switch Room")}
@@ -638,12 +641,23 @@ function UserAccountMenu({
               )}
               <button
                 type="button"
+                disabled={isDemoMode}
+                title={
+                  isDemoMode
+                    ? tr(
+                        lang,
+                        "Fitur undang anggota dinonaktifkan pada Mode Demo offline",
+                        "Member invitations are disabled in offline Demo Mode",
+                      )
+                    : undefined
+                }
                 onClick={() => {
+                  if (isDemoMode) return;
                   setOpen(false);
                   onCloseDrawer?.();
                   onOpenRoomHub();
                 }}
-                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs font-medium text-prose transition-colors hover:bg-surface2"
+                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs font-medium text-prose transition-colors hover:bg-surface2 disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <Home size={13} className="text-muted" />
                 {tr(lang, "Daftar / Gabung Kamar", "All Rooms / Join Room")}
@@ -663,7 +677,9 @@ function UserAccountMenu({
               className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs font-medium text-bad transition-colors hover:bg-bad-soft"
             >
               <LogOut size={13} />
-              {isReadOnlyDemo ? tr(lang, "Keluar Demo / Masuk", "Exit Demo / Sign In") : tr(lang, "Keluar Akun", "Sign Out")}
+              {isReadOnlyDemo || isDemoMode
+                ? tr(lang, "Keluar Demo / Masuk", "Exit Demo / Sign In")
+                : tr(lang, "Keluar Akun", "Sign Out")}
             </button>
           </div>
         </div>
@@ -681,8 +697,10 @@ function UserAccountMenu({
           <strong className={`truncate font-medium ${memberNameColorClass(state.members, activeMemberId, "text-fg")}`}>
             {userProfile.displayName}
           </strong>
-          {isReadOnlyDemo ? (
-            <span className="shrink-0 rounded-full bg-surface2 px-1.5 py-0.5 text-[10px] text-muted">Demo</span>
+          {isReadOnlyDemo || isDemoMode ? (
+            <span className="shrink-0 rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent">
+              Demo
+            </span>
           ) : isAdmin ? (
             <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent">
               <ShieldCheck size={9} />
@@ -707,6 +725,7 @@ export default function AIScreen({
   userProfile,
   myRooms,
   isReadOnlyDemo = false,
+  isDemoMode = false,
   onSwitchRoom,
   onOpenRoomHub,
   onUpdateProfileName,
@@ -719,6 +738,7 @@ export default function AIScreen({
   userProfile: UserProfile;
   myRooms: RoomMembershipSummary[];
   isReadOnlyDemo?: boolean;
+  isDemoMode?: boolean;
   onSwitchRoom: (roomCode: string) => void;
   onOpenRoomHub: () => void;
   onUpdateProfileName: (name: string) => Promise<{ ok: boolean; error?: string }>;
@@ -726,6 +746,7 @@ export default function AIScreen({
   onSignOut: () => void;
 }) {
   const lang = useLang();
+  const isDemo = isDemoMode || state.isDemo;
   // Trusted role comes strictly from public.room_members (never client-impersonatable)
   const isAdmin = !isReadOnlyDemo && memberRole === "admin";
   const rawOffsetDays = useSyncExternalStore(subscribeClock, getOffsetDays, getServerOffsetDays);
@@ -734,12 +755,46 @@ export default function AIScreen({
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [thinking, setThinking] = useState(false);
+  const [dateTransitioning, setDateTransitioning] = useState(false);
+  const [dateShiftSeq, setDateShiftSeq] = useState(0);
   const [clockPopoverOpen, setClockPopoverOpen] = useState(false);
   const [analyticsTab, setAnalyticsTab] = useState<AnalyticsTab>("budget");
   const [manualPrefill, setManualPrefill] = useState<ManualModalPrefill | null>(null);
   const [modal, setModal] = useState<"sejarah" | "calendar" | "chores" | "patungan" | "manual" | "analytics" | null>(
     null,
   );
+  const prevOffsetRef = useRef(demoOffsetDays);
+  const shiftTimerRef = useRef<number | null>(null);
+
+  // Reset chat and play brief AI typing animation whenever simulated day changes in Waktu Demo
+  useEffect(() => {
+    if (prevOffsetRef.current === demoOffsetDays) return;
+    prevOffsetRef.current = demoOffsetDays;
+    if (shiftTimerRef.current !== null) {
+      window.clearTimeout(shiftTimerRef.current);
+      shiftTimerRef.current = null;
+    }
+    updateState((s) => (s.chatMessages.length > 0 ? resetChatMessages(s) : s));
+    const raf = window.requestAnimationFrame(() => {
+      setDateTransitioning(true);
+      setDateShiftSeq((n) => n + 1);
+      shiftTimerRef.current = window.setTimeout(() => {
+        setDateTransitioning(false);
+        shiftTimerRef.current = null;
+      }, 420);
+    });
+    return () => {
+      window.cancelAnimationFrame(raf);
+    };
+  }, [demoOffsetDays]);
+
+  useEffect(() => {
+    return () => {
+      if (shiftTimerRef.current !== null) {
+        window.clearTimeout(shiftTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const id = window.setInterval(() => setBaseNowMs(Date.now()), 60000);
@@ -783,17 +838,6 @@ export default function AIScreen({
         setMobileOpen(false);
         setAnalyticsTab("consumption");
         setModal("analytics");
-      } else if (step.entryAction === "open-waste-task") {
-        const nodes = document.querySelectorAll<HTMLElement>('[data-tutorial="waste-segregated"]');
-        const alreadyVisible = Array.from(nodes).some((el) => {
-          const r = el.getBoundingClientRect();
-          return r.width > 0 && r.height > 0;
-        });
-        if (!alreadyVisible) {
-          tutorialOpenedModalRef.current = true;
-          setMobileOpen(false);
-          setModal("chores");
-        }
       } else if (step.entryAction === "close-modals" || !step.entryAction) {
         if (tutorialOpenedModalRef.current) {
           tutorialOpenedModalRef.current = false;
@@ -1012,6 +1056,25 @@ export default function AIScreen({
     let usedReceipt = false;
 
     try {
+      // 100% offline client-side Chat AI in Demo Mode (ZERO Supabase or server API calls)
+      if (isDemo || latestAfterUser.isDemo) {
+        await new Promise((resolve) => window.setTimeout(resolve, 360));
+        const localRes = respond(
+          latestAfterUser,
+          me.id,
+          trimmedText,
+          receipt,
+          nowDate.getTime(),
+          proofImage,
+          ocrResult,
+          true,
+          lang,
+          Boolean(opts?.forceDuplicate),
+        );
+        updateState(() => localRes.state);
+        return localRes.usedReceipt;
+      }
+
       const accessToken = await getCurrentAccessToken();
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
@@ -1330,10 +1393,11 @@ export default function AIScreen({
     setModal(null);
     const cur = getSnapshot() ?? state;
     const rep = buildResponsibilityReport(cur, getEffectiveNow(isAdmin).getTime(), lang);
+    const nonEssStatus = rep.nonEssential.status === "boros" ? "Boros" : "Hemat";
     const summary = tr(
       lang,
-      `Ringkasan **Konsumsi Bertanggung Jawab (${rep.monthLabel})**: total **${formatRp(rep.totalSpend)}**, proyeksi **${formatRp(rep.projection.projectedSpend)}**, pemilahan sampah **${rep.segregatedCount}/${rep.wasteTotalCount}** (**${rep.segregationPct}%**).`,
-      `**Responsible Consumption (${rep.monthLabel})** summary: total **${formatRp(rep.totalSpend)}**, projected **${formatRp(rep.projection.projectedSpend)}**, waste segregation **${rep.segregatedCount}/${rep.wasteTotalCount}** (**${rep.segregationPct}%**).`,
+      `Ringkasan **Utilitas & Non-Esensial (${rep.monthLabel})**: total **${formatRp(rep.totalSpend)}**, proyeksi **${formatRp(rep.projection.projectedSpend)}**, non-esensial **${formatRp(rep.nonEssential.nonEssentialSpend)}** (**${rep.nonEssential.shareOfSpendPct}%** · **${nonEssStatus}**).`,
+      `**Utilities & Non-Essential (${rep.monthLabel})** summary: total **${formatRp(rep.totalSpend)}**, projected **${formatRp(rep.projection.projectedSpend)}**, non-essential **${formatRp(rep.nonEssential.nonEssentialSpend)}** (**${rep.nonEssential.shareOfSpendPct}%** · **${nonEssStatus}**).`,
     );
     updateState((s) => pushMsg(s, "assistant", summary, { card: { type: "responsibility" } }));
   }
@@ -1464,8 +1528,8 @@ export default function AIScreen({
           onClick={handleOpenBudgetAnalytics}
           title={tr(
             lang,
-            "Buka Konsumsi (Anggaran, Pembelian & Limbah, Beban Kerja)",
-            "Open Consumption (Budget, Purchases & Waste, Workload)",
+            "Buka Konsumsi (Anggaran, Utilitas & Non-Esensial, Beban Kerja)",
+            "Open Consumption (Budget, Utilities & Non-Essential, Workload)",
           )}
           aria-label={tr(lang, "Buka Konsumsi", "Open Consumption")}
           className="flex w-full cursor-pointer items-center gap-2.5 rounded-2xl border border-line bg-surface px-2.5 py-2 text-left transition-colors hover:border-[var(--line-strong)] hover:bg-surface2"
@@ -1635,6 +1699,7 @@ export default function AIScreen({
             memberRole={memberRole}
             myRooms={myRooms}
             isReadOnlyDemo={isReadOnlyDemo}
+            isDemoMode={isDemo}
             onSwitchRoom={onSwitchRoom}
             onOpenRoomHub={onOpenRoomHub}
             onUpdateProfileName={onUpdateProfileName}
@@ -1679,13 +1744,13 @@ export default function AIScreen({
 
       {/* Main Canvas (transparent so ambient Dark/Light mesh glows behind the chat) */}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-transparent">
-        {/* Responsive top bar: visible on mobile (< lg), when desktop sidebar is collapsed, or for Admins (clock button & demo lens badge) */}
+        {/* Responsive top bar: visible on mobile (< lg), when desktop sidebar is collapsed, or for Admins/Demo */}
         <header
-          className={`flex h-[52px] shrink-0 items-center justify-between gap-2 bg-transparent px-3.5 sm:px-5 ${
-            sidebarOpen && !isAdmin && demoOffsetDays === 0 ? "lg:hidden" : ""
+          className={`flex min-h-[52px] shrink-0 items-start justify-between gap-2 bg-transparent px-3.5 py-2 sm:px-5 ${
+            sidebarOpen && !isAdmin && !isDemo && !isReadOnlyDemo && demoOffsetDays === 0 ? "lg:hidden" : ""
           }`}
         >
-          <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex min-w-0 items-center gap-2.5 pt-0.5">
             <button
               type="button"
               className="icon-badge h-9 w-9 shrink-0 transition-colors hover:bg-surface2 lg:hidden"
@@ -1717,59 +1782,62 @@ export default function AIScreen({
             </div>
           </div>
 
-          {isAdmin && (
-            <div className="ml-auto flex shrink-0 items-center gap-2">
-              {demoOffsetDays !== 0 && (
-                <span
-                  role="status"
-                  className="rp inline-flex shrink-0 items-center gap-1.5 rounded-full border border-amber-500/35 bg-warn-soft px-3 py-1 text-[11.5px] font-semibold text-warn"
-                >
-                  <CalendarClock size={13} />
-                  {lang === "en"
-                    ? `Demo Mode · ${demoOffsetDays > 0 ? `+${demoOffsetDays}` : demoOffsetDays}d`
-                    : `Mode Demo · ${demoOffsetDays > 0 ? `+${demoOffsetDays}` : demoOffsetDays} hari`}
-                </span>
+          {(isAdmin || isDemo || isReadOnlyDemo) && (
+            <div className="ml-auto flex shrink-0 flex-col items-end gap-1">
+              {isAdmin && (
+                <div className="flex shrink-0 items-center gap-2">
+                  {demoOffsetDays !== 0 && (
+                    <span
+                      role="status"
+                      className="rp inline-flex shrink-0 items-center gap-1.5 rounded-full border border-amber-500/35 bg-warn-soft px-3 py-1 text-[11.5px] font-semibold text-warn"
+                    >
+                      <CalendarClock size={13} />
+                      {lang === "en"
+                        ? `Demo Mode · ${demoOffsetDays > 0 ? `+${demoOffsetDays}` : demoOffsetDays}d`
+                        : `Mode Demo · ${demoOffsetDays > 0 ? `+${demoOffsetDays}` : demoOffsetDays} hari`}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setClockPopoverOpen((v) => !v)}
+                    aria-expanded={clockPopoverOpen}
+                    aria-haspopup="dialog"
+                    aria-label={tr(lang, "Buka Kontrol Waktu Demo", "Toggle Demo Time Controls")}
+                    title={tr(lang, "Kontrol Waktu Demo (Geser hari)", "Demo Time Controls (Shift days)")}
+                    className={`icon-badge h-8 gap-1.5 px-2.5 text-[11.5px] font-medium transition-colors hover:bg-surface2 ${
+                      clockPopoverOpen || demoOffsetDays !== 0 ? "text-warn" : "text-muted hover:text-fg"
+                    }`}
+                  >
+                    <Clock size={14} />
+                    <span className="hidden sm:inline">{tr(lang, "Waktu Demo", "Demo Time")}</span>
+                  </button>
+                </div>
               )}
-              <button
-                type="button"
-                onClick={() => setClockPopoverOpen((v) => !v)}
-                aria-expanded={clockPopoverOpen}
-                aria-haspopup="dialog"
-                aria-label={tr(lang, "Buka Kontrol Waktu Demo", "Toggle Demo Time Controls")}
-                title={tr(lang, "Kontrol Waktu Demo (Geser hari)", "Demo Time Controls (Shift days)")}
-                className={`icon-badge h-8 gap-1.5 px-2.5 text-[11.5px] font-medium transition-colors hover:bg-surface2 ${
-                  clockPopoverOpen || demoOffsetDays !== 0 ? "text-warn" : "text-muted hover:text-fg"
-                }`}
-              >
-                <Clock size={14} />
-                <span className="hidden sm:inline">{tr(lang, "Waktu Demo", "Demo Time")}</span>
-              </button>
+
+              {(isReadOnlyDemo || isDemo) && (
+                <div
+                  role="status"
+                  className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-[var(--accent)]/35 bg-surface px-2.5 py-0.5 text-[11px] text-muted shadow-xs"
+                >
+                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
+                  <span className="truncate font-medium text-fg">
+                    {isReadOnlyDemo
+                      ? tr(lang, "Mode Demo (Hanya Lihat)", "Read-Only Demo")
+                      : tr(lang, "Mode Demo Interaktif (Offline)", "Interactive Demo (Offline)")}
+                  </span>
+                  <span className="text-subtle" aria-hidden="true">·</span>
+                  <button
+                    type="button"
+                    onClick={onSignOut}
+                    className="shrink-0 font-semibold text-accent hover:underline"
+                  >
+                    {tr(lang, "Masuk / Daftar", "Sign In")}
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </header>
-
-        {isReadOnlyDemo && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface2/80 px-4 py-2 text-xs text-muted">
-            <span>
-              <strong className="font-semibold text-fg">
-                {tr(lang, "Mode Demo (Hanya Lihat)", "Read-Only Demo Preview")}
-              </strong>{" "}
-              —{" "}
-              {tr(
-                lang,
-                "Data contoh terisolasi. Daftar akun gratis untuk membuat kamar nyata.",
-                "Isolated synthetic data. Create a free account to manage your real household.",
-              )}
-            </span>
-            <button
-              type="button"
-              onClick={onSignOut}
-              className="btn btn-primary btn-sm h-7 rounded-full px-3 text-[11.5px]"
-            >
-              {tr(lang, "Masuk / Daftar", "Sign In / Sign Up")}
-            </button>
-          </div>
-        )}
 
         <div className="relative flex min-h-0 flex-1 flex-col">
           {/* Non-modal Draggable Top-Right Floating Demo Time-Travel Popover (Admin only) */}
@@ -1787,6 +1855,8 @@ export default function AIScreen({
             memberRole={memberRole}
             now={now}
             thinking={thinking}
+            dateTransitioning={dateTransitioning}
+            sitrepKey={`${todayStr}-${dateShiftSeq}`}
             readOnly={isReadOnlyDemo}
             onSend={handleSend}
             onOpenCalendar={() => setModal("calendar")}
